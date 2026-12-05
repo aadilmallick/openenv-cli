@@ -1,0 +1,78 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://openenv.dev/openenv.schema.json",
+  "title": "openenv configuration",
+  "type": "object",
+  "required": ["envFiles"],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": { "type": "string" },
+    "version": { "const": 1 },
+    "defaultEnvFile": {
+      "type": "string",
+      "description": "Env file used when a command omits the <file> argument."
+    },
+    "secrets": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "keySource": {
+          "enum": ["auto", "keyfile", "passphrase"],
+          "default": "auto",
+          "description": "auto: OPENENV_PASSPHRASE, then keyFile, then prompt."
+        },
+        "keyFile": {
+          "type": "string",
+          "default": ".openenv.key",
+          "description": "Relative path to the local encryption key file (gitignored)."
+        },
+        "kdfIterations": {
+          "type": "integer",
+          "minimum": 1000,
+          "default": 210000,
+          "description": "PBKDF2-SHA256 iterations for new encrypted files."
+        }
+      }
+    },
+    "output": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "maskCharacter": { "type": "string", "minLength": 1, "default": "•" },
+        "maskKeepStart": { "type": "integer", "minimum": 0, "default": 3 },
+        "maskKeepEnd": { "type": "integer", "minimum": 0, "default": 4 }
+      }
+    },
+    "envFiles": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["filepath"],
+        "additionalProperties": false,
+        "properties": {
+          "filepath": {
+            "type": "string",
+            "description": "Path to the env file relative to openenv.json. Must stay inside the project."
+          },
+          "sensitive": {
+            "type": "boolean",
+            "default": false,
+            "description": "Encrypt at rest and mask output unless --reveal is passed."
+          },
+          "encryptedPath": {
+            "type": "string",
+            "description": "Where the encrypted envelope lives. Defaults to <filepath>.enc."
+          },
+          "description": { "type": "string" },
+          "tags": { "type": "array", "items": { "type": "string" } },
+          "requiredKeys": {
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "Keys reported as missing by openenv list."
+          }
+        }
+      }
+    }
+  }
+}

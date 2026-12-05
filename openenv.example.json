@@ -1,0 +1,31 @@
+{
+  "$schema": "./openenv.schema.json",
+  "version": 1,
+  "defaultEnvFile": ".env",
+  "secrets": {
+    "keySource": "auto",
+    "keyFile": ".openenv.key",
+    "kdfIterations": 210000
+  },
+  "output": {
+    "maskCharacter": "•",
+    "maskKeepStart": 3,
+    "maskKeepEnd": 4
+  },
+  "envFiles": [
+    {
+      "filepath": ".env",
+      "sensitive": false,
+      "description": "Local development defaults, safe to read",
+      "tags": ["dev"]
+    },
+    {
+      "filepath": ".env.production",
+      "sensitive": true,
+      "encryptedPath": ".env.production.enc",
+      "description": "Production secrets, encrypted at rest",
+      "tags": ["prod"],
+      "requiredKeys": ["DATABASE_URL"]
+    }
+  ]
+}

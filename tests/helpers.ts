@@ -1,0 +1,61 @@
+import { fileURLToPath } from "node:url";
+import { runCli } from "../src/cli.ts";
+
+export interface RunResult {
+  code: number;
+  stdout: string;
+  stderr: string;
+}
+
+export type Runner = (...argv: string[]) => Promise<RunResult>;
+
+export function makeRunner(cwd: string): Runner {
+  return async (...argv: string[]): Promise<RunResult> => {
+    let stdout = "";
+    let stderr = "";
+    const code = await runCli(argv, {
+      cwd,
+      stdout: (text) => {
+        stdout += text;
+      },
+      stderr: (text) => {
+        stderr += text;
+      },
+      interactive: false,
+    });
+    return { code, stdout, stderr };
+  };
+}
+
+/** Creates a temp project, runs `init`, and hands back the runner plus directory. */
+export async function withProject(
+  fn: (dir: string, run: Runner) => Promise<void>,
+  options: { initArgs?: string[]; init?: boolean } = {},
+): Promise<void> {
+  const dir = await Deno.makeTempDir({ prefix: "openenv-test-" });
+  try {
+    const run = makeRunner(dir);
+    if (options.init !== false) {
+      const result = await run("init", "--iterations", "1000", ...(options.initArgs ?? []));
+      if (result.code !== 0) {
+        throw new Error(`init failed (${result.code}): ${result.stderr}`);
+      }
+    }
+    await fn(dir, run);
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+}
+
+export async function mustRun(
+  run: Runner,
+  ...argv: string[]
+): Promise<RunResult> {
+  const result = await run(...argv);
+  if (result.code !== 0) {
+    throw new Error(`command failed (${result.code}): ${argv.join(" ")}\n${result.stderr}`);
+  }
+  return result;
+}
+
+export const MAIN = fileURLToPath(new URL("../main.ts", import.meta.url));
