@@ -4,3 +4,6 @@ node_modules/
 .openenv.key
 .DS_Store
 .agents/*.json
+
+# Local Netlify folder
+.netlify
