@@ -123,6 +123,13 @@ values with `set`; do not re-create the plaintext file.
 disk. Only do this when the user asks for it, and warn that the plaintext copy must not be
 committed.
 
+## If your client speaks MCP
+
+When the environment offers an MCP server, prefer it to shelling out: `openenv mcp` exposes
+`list_env_files`, `keys`, `has`, `get_masked`, `set`, `unset`, and `exec` with exactly the same rules.
+No tool returns an unmasked value, so `get_masked` is the only read you should ever call; use `exec`
+when a program needs the real thing.
+
 ## Exit codes
 
 | Code | Meaning                                                                     |

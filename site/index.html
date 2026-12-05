@@ -1,0 +1,252 @@
+<!doctype html>
+<html lang="en" class="scroll-smooth">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#07110f" />
+    <meta
+      name="description"
+      content="openenv — safe CRUD for local .env files. Sensitive files are encrypted at rest, values are masked by default, and secrets reach processes without ever being printed."
+    />
+    <title>openenv — secrets your agent can use, not read</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230b1916'/%3E%3Ctext x='16' y='22' font-family='monospace' font-size='16' fill='%238fffc8' text-anchor='middle'%3E%E2%97%88%3C/text%3E%3C/svg%3E"
+    />
+    <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+    <script>
+      tailwind.config = {
+        theme: {
+          extend: {
+            colors: {
+              ink: "#07110f",
+              panel: "#0b1916",
+              mint: "#8fffc8",
+              acid: "#c5ff75",
+              line: "#1d3930",
+            },
+            fontFamily: {
+              display: ["Space Grotesk", "ui-sans-serif", "system-ui", "sans-serif"],
+              mono: ["JetBrains Mono", "ui-monospace", "SFMono-Regular", "monospace"],
+            },
+            boxShadow: {
+              glow: "0 0 80px rgba(143, 255, 200, 0.14)",
+              card: "0 20px 60px rgba(0, 0, 0, 0.24)",
+            },
+          },
+        },
+      };
+    </script>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <style>
+      ::selection { background: #8fffc8; color: #07110f; }
+      :focus-visible { outline: 2px solid #8fffc8; outline-offset: 4px; }
+      .grid-fade { background-image: linear-gradient(rgba(143,255,200,.065) 1px, transparent 1px), linear-gradient(90deg, rgba(143,255,200,.065) 1px, transparent 1px); background-size: 40px 40px; mask-image: linear-gradient(to bottom, black, transparent 82%); }
+      .noise { background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 180 180' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='.035'/%3E%3C/svg%3E"); }
+      .terminal-line { animation: reveal .45s ease-out both; }
+      @keyframes reveal { from { opacity: 0; transform: translateX(-6px); } to { opacity: 1; transform: translateX(0); } }
+    </style>
+  </head>
+  <body class="bg-ink font-display text-slate-100 antialiased noise">
+    <div class="pointer-events-none fixed inset-0 -z-10 overflow-hidden">
+      <div class="absolute left-1/2 top-[-18rem] h-[38rem] w-[38rem] -translate-x-1/2 rounded-full bg-emerald-400/10 blur-3xl"></div>
+      <div class="grid-fade absolute inset-x-0 top-0 h-[52rem]"></div>
+    </div>
+
+    <header class="sticky top-0 z-50 border-b border-white/5 bg-ink/75 backdrop-blur-xl">
+      <nav class="mx-auto flex max-w-7xl items-center justify-between px-5 py-4 lg:px-8" aria-label="Main navigation">
+        <a href="#top" class="group flex items-center gap-3" aria-label="openenv home">
+          <span class="flex h-9 w-9 items-center justify-center rounded-xl border border-mint/30 bg-mint/10 font-mono text-sm font-bold text-mint shadow-glow transition group-hover:border-mint/70">◈</span>
+          <span class="text-sm font-semibold tracking-tight text-white sm:text-base">open<span class="text-mint">env</span></span>
+        </a>
+        <div class="hidden items-center gap-8 text-sm text-slate-400 md:flex">
+          <a class="transition hover:text-mint" href="#features">Features</a>
+          <a class="transition hover:text-mint" href="#workflow">How it works</a>
+          <a class="transition hover:text-mint" href="#agents">For agents</a>
+          <a class="transition hover:text-mint" href="#install">Install</a>
+          <a class="transition hover:text-mint" href="https://github.com/aadilmallick/openenv-cli" target="_blank" rel="noreferrer">GitHub <span aria-hidden="true">↗</span></a>
+        </div>
+        <div class="flex items-center gap-2">
+          <a href="#install" class="rounded-full border border-mint/40 px-4 py-2 text-xs font-semibold text-mint transition hover:border-mint hover:bg-mint hover:text-ink">Install</a>
+          <button id="menu-button" type="button" aria-expanded="false" aria-controls="mobile-menu" class="rounded-full border border-white/15 p-2 text-slate-300 transition hover:border-mint/50 hover:text-mint md:hidden" aria-label="Open navigation menu"><span aria-hidden="true">☰</span></button>
+        </div>
+      </nav>
+      <div id="mobile-menu" hidden class="border-t border-white/5 bg-ink/95 px-5 py-4 md:hidden">
+        <div class="mx-auto flex max-w-7xl flex-col gap-1 text-sm text-slate-300">
+          <a class="rounded-lg px-3 py-3 transition hover:bg-white/[.05] hover:text-mint" href="#features">Features</a>
+          <a class="rounded-lg px-3 py-3 transition hover:bg-white/[.05] hover:text-mint" href="#workflow">How it works</a>
+          <a class="rounded-lg px-3 py-3 transition hover:bg-white/[.05] hover:text-mint" href="#agents">For agents</a>
+          <a class="rounded-lg px-3 py-3 transition hover:bg-white/[.05] hover:text-mint" href="#install">Install</a>
+          <a class="rounded-lg px-3 py-3 transition hover:bg-white/[.05] hover:text-mint" href="https://github.com/aadilmallick/openenv-cli" target="_blank" rel="noreferrer">GitHub <span aria-hidden="true">↗</span></a>
+        </div>
+      </div>
+    </header>
+
+    <main id="top">
+      <section class="mx-auto grid max-w-7xl items-center gap-16 px-5 pb-24 pt-20 lg:grid-cols-[1.02fr_.98fr] lg:px-8 lg:pb-32 lg:pt-28">
+        <div>
+          <div class="mb-7 inline-flex items-center gap-2 rounded-full border border-mint/20 bg-mint/[.07] px-3 py-1.5 font-mono text-[11px] uppercase tracking-[.18em] text-mint">
+            <span aria-hidden="true" class="h-1.5 w-1.5 animate-pulse rounded-full bg-acid"></span>
+            Local-first secret handling
+          </div>
+          <h1 class="max-w-3xl text-5xl font-semibold leading-[.98] tracking-[-.055em] text-white sm:text-7xl lg:text-[5.2rem]">Secrets your agent can use. <span class="text-mint">Not read.</span></h1>
+          <p class="mt-8 max-w-xl text-lg leading-8 text-slate-400 sm:text-xl">openenv keeps your <code class="font-mono text-base text-slate-300">.env</code> files in one place, encrypts the ones you mark sensitive, and gives every secret exactly one safe path out: the environment of the process that needs it.</p>
+          <div class="mt-10 flex flex-col gap-3 sm:flex-row">
+            <a href="#install" class="inline-flex items-center justify-center gap-2 rounded-xl bg-mint px-5 py-3.5 text-sm font-bold text-ink transition hover:-translate-y-0.5 hover:bg-acid hover:shadow-[0_12px_35px_rgba(143,255,200,.2)]">Install openenv <span aria-hidden="true">→</span></a>
+            <a href="https://github.com/aadilmallick/openenv-cli" target="_blank" rel="noreferrer" class="inline-flex items-center justify-center gap-2 rounded-xl border border-white/15 px-5 py-3.5 text-sm font-semibold text-white transition hover:border-mint/50 hover:bg-white/[.05]">View on GitHub <span aria-hidden="true">↗</span></a>
+          </div>
+          <div class="mt-8 flex flex-wrap items-center gap-x-5 gap-y-3 font-mono text-[11px] uppercase tracking-wider text-slate-500">
+            <span class="flex items-center gap-2"><span aria-hidden="true" class="text-mint">✦</span> macOS</span>
+            <span class="flex items-center gap-2"><span aria-hidden="true" class="text-mint">✦</span> Linux</span>
+            <span class="flex items-center gap-2"><span aria-hidden="true" class="text-mint">✦</span> Windows</span>
+            <span class="text-slate-700">/</span>
+            <span>no runtime dependencies</span>
+          </div>
+        </div>
+
+        <div class="relative lg:pl-4">
+          <div class="absolute -inset-8 rounded-[2rem] bg-mint/10 blur-3xl"></div>
+          <div class="relative overflow-hidden rounded-2xl border border-line bg-[#091512] shadow-card">
+            <div class="flex items-center justify-between border-b border-line px-5 py-4">
+              <div class="flex gap-1.5"><span aria-hidden="true" class="h-2.5 w-2.5 rounded-full bg-[#ff6b6b]"></span><span aria-hidden="true" class="h-2.5 w-2.5 rounded-full bg-[#ffd166]"></span><span aria-hidden="true" class="h-2.5 w-2.5 rounded-full bg-[#8fffc8]"></span></div>
+              <span class="font-mono text-[10px] tracking-widest text-slate-600">OPENENV / TERMINAL</span>
+              <span class="font-mono text-[10px] text-slate-600">AES-256-GCM</span>
+            </div>
+            <div class="space-y-5 p-6 font-mono text-xs leading-6 sm:p-8 sm:text-[13px]">
+              <div class="terminal-line" style="animation-delay:.1s"><span class="text-mint">~</span> <span class="text-slate-500">$</span> <span class="text-white">openenv list</span></div>
+              <div class="terminal-line rounded-lg border border-line bg-black/20 p-4 text-slate-300" style="animation-delay:.22s">
+                <div class="grid grid-cols-[1.5fr_1fr_.6fr_1fr] gap-2 text-[10px] uppercase tracking-widest text-slate-500"><span>file</span><span>sensitive</span><span>keys</span><span>status</span></div>
+                <div class="mt-2 grid grid-cols-[1.5fr_1fr_.6fr_1fr] gap-2"><span class="text-white">.env</span><span class="text-slate-500">no</span><span>4</span><span class="text-mint">ok</span></div>
+                <div class="grid grid-cols-[1.5fr_1fr_.6fr_1fr] gap-2"><span class="text-white">.env.production</span><span class="text-acid">yes</span><span>6</span><span class="text-mint">ok</span></div>
+              </div>
+              <div class="terminal-line" style="animation-delay:.36s"><span class="text-mint">~</span> <span class="text-slate-500">$</span> <span class="text-white">openenv get .env.production STRIPE_KEY</span></div>
+              <div class="terminal-line pl-1 text-slate-400" style="animation-delay:.46s">sk_<span class="text-slate-600">••••••••••••</span>3f9a <span class="text-slate-600">← masked</span></div>
+              <div class="terminal-line" style="animation-delay:.58s"><span class="text-mint">~</span> <span class="text-slate-500">$</span> <span class="text-white">openenv exec .env.production --</span> <span class="text-acid">npm run deploy</span></div>
+              <div class="terminal-line flex items-start gap-2 text-slate-400" style="animation-delay:.7s"><span aria-hidden="true" class="text-mint">✓</span> deploy finished in 42s · nothing secret was printed.</div>
+            </div>
+            <div class="flex items-center justify-between border-t border-line bg-black/20 px-6 py-3 font-mono text-[10px] text-slate-600"><span>ENCRYPTED AT REST · MASKED BY DEFAULT</span><span class="text-mint/70">READY</span></div>
+          </div>
+          <div class="absolute -bottom-5 -left-4 hidden rounded-xl border border-line bg-panel px-4 py-3 shadow-card sm:block"><div class="font-mono text-[10px] uppercase tracking-widest text-slate-500">Values printed by default</div><div class="mt-1 text-xl font-semibold text-white">0 <span class="text-sm font-normal text-mint">by design</span></div></div>
+        </div>
+      </section>
+
+      <section class="border-y border-white/5 bg-white/[.018]">
+        <div class="mx-auto grid max-w-7xl gap-8 px-5 py-7 text-center sm:grid-cols-3 sm:text-left lg:px-8">
+          <div><div class="font-mono text-xs uppercase tracking-[.2em] text-mint">01 / encrypt</div><p class="mt-2 text-sm text-slate-400">Sensitive files are ciphertext on disk.</p></div>
+          <div><div class="font-mono text-xs uppercase tracking-[.2em] text-mint">02 / mask</div><p class="mt-2 text-sm text-slate-400">Every read is masked unless you insist.</p></div>
+          <div><div class="font-mono text-xs uppercase tracking-[.2em] text-mint">03 / exec</div><p class="mt-2 text-sm text-slate-400">Real values go to the process, not the log.</p></div>
+        </div>
+      </section>
+
+      <section id="features" class="mx-auto max-w-7xl px-5 py-24 lg:px-8 lg:py-32">
+        <div class="max-w-2xl"><p class="font-mono text-xs uppercase tracking-[.2em] text-mint">One tool, one promise</p><h2 class="mt-4 text-4xl font-semibold tracking-[-.04em] text-white sm:text-5xl">Your env files,<br /><span class="text-slate-500">with a safety rail.</span></h2><p class="mt-6 text-lg leading-8 text-slate-400">openenv does CRUD on <code class="font-mono text-base text-slate-300">.env</code> files and nothing else. The opinions are small, enforced, and easy to check by reading the config.</p></div>
+        <div class="mt-16 grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+          <article class="group rounded-2xl border border-line bg-panel/70 p-7 transition hover:-translate-y-1 hover:border-mint/40 hover:bg-panel"><div aria-hidden="true" class="flex h-11 w-11 items-center justify-center rounded-xl bg-mint/10 font-mono text-lg text-mint">◈</div><h3 class="mt-6 text-xl font-semibold text-white">Encrypted at rest</h3><p class="mt-3 leading-7 text-slate-400">Mark a file sensitive and it becomes an AES-256-GCM envelope with its own salt and IV. <code class="font-mono text-slate-300">cat</code> gives you ciphertext.</p><span class="mt-6 block font-mono text-xs text-mint/70">.env.production.enc</span></article>
+          <article class="group rounded-2xl border border-line bg-panel/70 p-7 transition hover:-translate-y-1 hover:border-mint/40 hover:bg-panel"><div aria-hidden="true" class="flex h-11 w-11 items-center justify-center rounded-xl bg-mint/10 font-mono text-lg text-mint">••</div><h3 class="mt-6 text-xl font-semibold text-white">Masked by default</h3><p class="mt-3 leading-7 text-slate-400">Reads from sensitive files print a preview. <code class="font-mono text-slate-300">--reveal</code> is explicit, and the SDK and MCP server default to the safe path.</p><span class="mt-6 block font-mono text-xs text-mint/70">sk_••••••••3f9a</span></article>
+          <article class="group rounded-2xl border border-line bg-panel/70 p-7 transition hover:-translate-y-1 hover:border-mint/40 hover:bg-panel"><div aria-hidden="true" class="flex h-11 w-11 items-center justify-center rounded-xl bg-mint/10 font-mono text-lg text-mint">→</div><h3 class="mt-6 text-xl font-semibold text-white">exec never prints</h3><p class="mt-3 leading-7 text-slate-400">Values are merged into a child process environment. openenv itself stays silent, so secrets never land in a log or transcript.</p><span class="mt-6 block font-mono text-xs text-mint/70">openenv exec .env -- cmd</span></article>
+          <article class="group rounded-2xl border border-line bg-panel/70 p-7 transition hover:-translate-y-1 hover:border-mint/40 hover:bg-panel"><div aria-hidden="true" class="flex h-11 w-11 items-center justify-center rounded-xl bg-mint/10 font-mono text-lg text-mint">⌨</div><h3 class="mt-6 text-xl font-semibold text-white">Values on stdin</h3><p class="mt-3 leading-7 text-slate-400">Writes read from stdin or a pipe, keeping secrets out of shell history, <code class="font-mono text-slate-300">ps</code>, and CI logs.</p><span class="mt-6 block font-mono text-xs text-mint/70">printf '%s' "$TOKEN" | openenv set …</span></article>
+          <article class="group rounded-2xl border border-line bg-panel/70 p-7 transition hover:-translate-y-1 hover:border-mint/40 hover:bg-panel"><div aria-hidden="true" class="flex h-11 w-11 items-center justify-center rounded-xl bg-mint/10 font-mono text-lg text-mint">{}</div><h3 class="mt-6 text-xl font-semibold text-white">Structured output</h3><p class="mt-3 leading-7 text-slate-400">Every command takes <code class="font-mono text-slate-300">--json</code> and returns a stable exit code from a small, documented table.</p><span class="mt-6 block font-mono text-xs text-mint/70">0 ok · 3 not found · 4 vault</span></article>
+          <article class="group rounded-2xl border border-line bg-panel/70 p-7 transition hover:-translate-y-1 hover:border-mint/40 hover:bg-panel"><div aria-hidden="true" class="flex h-11 w-11 items-center justify-center rounded-xl bg-mint/10 font-mono text-lg text-mint">✦</div><h3 class="mt-6 text-xl font-semibold text-white">Runs where you run</h3><p class="mt-3 leading-7 text-slate-400">A single compiled binary for macOS, Linux, and Windows on Intel and ARM64. No Deno, Node, or package manager required.</p><span class="mt-6 block font-mono text-xs text-mint/70">6 release targets</span></article>
+        </div>
+      </section>
+
+      <section id="workflow" class="border-y border-white/5 bg-[#091512]">
+        <div class="mx-auto grid max-w-7xl gap-16 px-5 py-24 lg:grid-cols-[.8fr_1.2fr] lg:px-8 lg:py-32">
+          <div><p class="font-mono text-xs uppercase tracking-[.2em] text-mint">Three commands, then forget it</p><h2 class="mt-4 text-4xl font-semibold tracking-[-.04em] text-white sm:text-5xl">From loose file<br /><span class="text-slate-500">to safe handoff.</span></h2><p class="mt-6 max-w-md text-lg leading-8 text-slate-400">Register once in <code class="font-mono text-base text-slate-300">openenv.json</code>. After that, the CLI, the SDK, and the MCP server all agree about what is secret and what is not.</p><a href="https://github.com/aadilmallick/openenv-cli#commands" target="_blank" rel="noreferrer" class="mt-8 inline-flex items-center gap-2 font-mono text-xs uppercase tracking-widest text-mint transition hover:text-acid">Read the command reference <span aria-hidden="true">→</span></a></div>
+          <div class="space-y-4">
+            <div class="flex gap-5 rounded-2xl border border-line bg-panel/60 p-5 sm:p-6"><span class="font-mono text-sm text-mint">01</span><div><h3 class="font-semibold text-white">Register the file</h3><p class="mt-1 text-sm leading-6 text-slate-400">Existing contents are encrypted in place, and the plaintext copy is removed.</p><code class="mt-4 inline-block rounded-md bg-black/30 px-3 py-2 font-mono text-xs text-slate-300">openenv add .env.production <span class="text-acid">--sensitive</span></code></div></div>
+            <div class="flex gap-5 rounded-2xl border border-line bg-panel/60 p-5 sm:p-6"><span class="font-mono text-sm text-mint">02</span><div><h3 class="font-semibold text-white">Write without echoes</h3><p class="mt-1 text-sm leading-6 text-slate-400">Pipe the value in. It never appears in your shell history or process list.</p><code class="mt-4 inline-block rounded-md bg-black/30 px-3 py-2 font-mono text-xs text-slate-300">printf '%s' "$STRIPE_KEY" | openenv set .env.production STRIPE_KEY <span class="text-acid">--stdin</span></code></div></div>
+            <div class="flex gap-5 rounded-2xl border border-mint/20 bg-mint/[.06] p-5 sm:p-6"><span class="font-mono text-sm text-mint">03</span><div><h3 class="font-semibold text-white">Hand it to the process</h3><p class="mt-1 text-sm leading-6 text-slate-400">Decrypt, merge, run. Nothing is printed along the way.</p><code class="mt-4 inline-block rounded-md bg-black/30 px-3 py-2 font-mono text-xs text-mint">openenv exec .env.production -- npm run deploy</code></div></div>
+          </div>
+        </div>
+      </section>
+
+      <section id="agents" class="mx-auto max-w-7xl px-5 py-24 lg:px-8 lg:py-32">
+        <div class="grid gap-14 lg:grid-cols-[1fr_.95fr] lg:items-center">
+          <div>
+            <p class="font-mono text-xs uppercase tracking-[.2em] text-mint">Agent-first by construction</p>
+            <h2 class="mt-4 text-4xl font-semibold tracking-[-.04em] text-white sm:text-5xl">Teach the agent<br /><span class="text-slate-500">the safe moves.</span></h2>
+            <p class="mt-6 max-w-xl text-lg leading-8 text-slate-400">Every command is a self-contained class with its own options, examples, and exit codes, so the same objects power the CLI, the SDK, and a local MCP server. The bundled skill tells an agent to inspect with <code class="font-mono text-base text-slate-300">list</code> and <code class="font-mono text-base text-slate-300">has</code>, and to spend secrets only through <code class="font-mono text-base text-slate-300">exec</code>.</p>
+            <ul class="mt-8 space-y-3 text-sm text-slate-400">
+              <li class="flex gap-3"><span aria-hidden="true" class="text-mint">✓</span> A skill file that forbids reading env files directly</li>
+              <li class="flex gap-3"><span aria-hidden="true" class="text-mint">✓</span> No MCP tool returns an unmasked value</li>
+              <li class="flex gap-3"><span aria-hidden="true">✓</span> Exit code 1 when <code class="font-mono text-slate-300">source</code> would print secrets</li>
+            </ul>
+          </div>
+          <div class="overflow-hidden rounded-2xl border border-line bg-[#091512] shadow-card">
+            <div class="flex items-center justify-between border-b border-line px-5 py-4"><span class="font-mono text-[10px] uppercase tracking-widest text-slate-500">MCP client config</span><span class="font-mono text-[10px] text-mint/70">7 tools</span></div>
+            <pre class="overflow-x-auto p-6 font-mono text-[12px] leading-6 text-slate-300"><code>{
+  "mcpServers": {
+    "openenv": {
+      "command": "openenv",
+      "args": ["mcp"]
+    }
+  }
+}</code></pre>
+            <div class="border-t border-line px-6 py-4 font-mono text-[11px] leading-6 text-slate-500">list_env_files · keys · has · get_masked<br />set · unset · exec</div>
+          </div>
+        </div>
+      </section>
+
+      <section id="install" class="mx-auto max-w-7xl px-5 py-24 lg:px-8 lg:py-32">
+        <div class="text-center"><p class="font-mono text-xs uppercase tracking-[.2em] text-mint">Get started in a minute</p><h2 class="mt-4 text-4xl font-semibold tracking-[-.04em] text-white sm:text-5xl">Pick your path.</h2><p class="mx-auto mt-5 max-w-xl text-lg leading-8 text-slate-400">Install the latest release with curl, use Homebrew, or grab a binary for your platform.</p></div>
+        <div class="mx-auto mt-14 grid max-w-5xl gap-5 lg:grid-cols-3">
+          <article class="relative overflow-hidden rounded-2xl border border-mint/40 bg-mint/[.07] p-6 shadow-glow"><div class="absolute right-4 top-4 rounded-full bg-mint px-2.5 py-1 font-mono text-[9px] font-bold uppercase tracking-widest text-ink">Fastest</div><div class="font-mono text-xs uppercase tracking-widest text-mint">macOS / Linux</div><h3 class="mt-4 text-2xl font-semibold text-white">One command</h3><p class="mt-2 min-h-14 text-sm leading-6 text-slate-400">Detects your OS and CPU, verifies the SHA-256 checksum, and installs to <code class="text-slate-300">~/.local/bin</code>.</p><div class="mt-6 flex items-center gap-2 rounded-lg border border-white/10 bg-black/30 p-3"><code id="curl-command" class="min-w-0 flex-1 overflow-hidden text-ellipsis whitespace-nowrap font-mono text-[10px] text-mint">curl -fsSL https://raw.githubusercontent.com/aadilmallick/openenv-cli/main/install.sh | sh</code><button data-copy="curl-command" aria-label="Copy curl install command" class="shrink-0 rounded-md p-1.5 text-slate-500 transition hover:bg-white/10 hover:text-mint"><span aria-hidden="true">⧉</span></button><span id="copy-status" class="sr-only" role="status" aria-live="polite"></span></div></article>
+          <article class="rounded-2xl border border-line bg-panel/70 p-6 transition hover:border-white/20"><div class="font-mono text-xs uppercase tracking-widest text-slate-500">macOS / Linux</div><h3 class="mt-4 text-2xl font-semibold text-white">Homebrew</h3><p class="mt-2 min-h-14 text-sm leading-6 text-slate-400">Install and upgrade through the project's explicit Homebrew tap.</p><code class="mt-6 block rounded-lg border border-white/10 bg-black/30 p-3 font-mono text-[11px] leading-6 text-slate-300">brew tap aadilmallick/openenv<br />brew trust aadilmallick/openenv<br />brew install openenv</code><a href="https://github.com/aadilmallick/openenv-cli#install" target="_blank" rel="noreferrer" class="mt-5 inline-block text-xs font-semibold text-mint hover:text-acid">View install details <span aria-hidden="true">→</span></a></article>
+          <article class="rounded-2xl border border-line bg-panel/70 p-6 transition hover:border-white/20"><div class="font-mono text-xs uppercase tracking-widest text-slate-500">All platforms</div><h3 class="mt-4 text-2xl font-semibold text-white">Download a binary</h3><p class="mt-2 min-h-14 text-sm leading-6 text-slate-400">Choose Intel or ARM64 builds for Linux, macOS, or Windows.</p><div class="mt-6 grid grid-cols-2 gap-2 font-mono text-[10px]"><span class="rounded-md border border-white/10 px-2 py-2 text-slate-400">Linux · x64 / ARM</span><span class="rounded-md border border-white/10 px-2 py-2 text-slate-400">macOS · x64 / ARM</span><span class="rounded-md border border-white/10 px-2 py-2 text-slate-400">Windows · x64 / ARM</span><a href="https://github.com/aadilmallick/openenv-cli/releases" target="_blank" rel="noreferrer" class="rounded-md border border-mint/30 px-2 py-2 text-center text-mint hover:bg-mint/10">Releases <span aria-hidden="true">↗</span></a></div></article>
+        </div>
+        <p class="mt-8 text-center font-mono text-[11px] text-slate-600">Releases are built and published automatically from version tags. Checksums ship with every release.</p>
+      </section>
+
+      <section class="mx-auto max-w-7xl px-5 pb-24 lg:px-8 lg:pb-32"><div class="relative overflow-hidden rounded-3xl border border-mint/20 bg-gradient-to-br from-mint/[.12] to-transparent px-6 py-12 text-center sm:px-12 sm:py-16"><div aria-hidden="true" class="absolute -right-20 -top-28 h-72 w-72 rounded-full bg-mint/10 blur-3xl"></div><p class="relative font-mono text-xs uppercase tracking-[.2em] text-mint">Give your agent a key, not a transcript</p><h2 class="relative mx-auto mt-5 max-w-2xl text-4xl font-semibold tracking-[-.04em] text-white sm:text-5xl">The best secret is the one nothing ever prints.</h2><p class="relative mx-auto mt-5 max-w-xl text-slate-400">Start with one env file. Encrypt the one that matters. Let openenv carry it the rest of the way.</p><a href="#install" class="relative mt-8 inline-flex items-center gap-2 rounded-xl bg-mint px-5 py-3.5 text-sm font-bold text-ink transition hover:bg-acid">Install openenv <span aria-hidden="true">→</span></a></div></section>
+    </main>
+
+    <footer class="border-t border-white/5 px-5 py-8 lg:px-8"><div class="mx-auto flex max-w-7xl flex-col gap-5 text-sm text-slate-500 sm:flex-row sm:items-center sm:justify-between"><div class="flex items-center gap-3"><span aria-hidden="true" class="font-mono text-mint">◈</span><span>openenv</span><span class="text-slate-700">·</span><span>Local-first. Cross-platform. MIT.</span></div><div class="flex gap-5"><a href="https://github.com/aadilmallick/openenv-cli" target="_blank" rel="noreferrer" class="transition hover:text-mint">GitHub</a><a href="https://github.com/aadilmallick/openenv-cli#readme" target="_blank" rel="noreferrer" class="transition hover:text-mint">Docs</a><a href="https://github.com/aadilmallick/openenv-cli/releases" target="_blank" rel="noreferrer" class="transition hover:text-mint">Releases</a></div></div></footer>
+
+    <script>
+      const menuButton = document.getElementById("menu-button");
+      const mobileMenu = document.getElementById("mobile-menu");
+      menuButton?.addEventListener("click", () => {
+        const isOpen = menuButton.getAttribute("aria-expanded") === "true";
+        menuButton.setAttribute("aria-expanded", String(!isOpen));
+        menuButton.setAttribute("aria-label", isOpen ? "Open navigation menu" : "Close navigation menu");
+        mobileMenu.hidden = isOpen;
+      });
+      mobileMenu?.querySelectorAll("a").forEach((link) => {
+        link.addEventListener("click", () => {
+          mobileMenu.hidden = true;
+          menuButton?.setAttribute("aria-expanded", "false");
+          menuButton?.setAttribute("aria-label", "Open navigation menu");
+        });
+      });
+
+      document.querySelectorAll("[data-copy]").forEach((button) => {
+        button.addEventListener("click", async () => {
+          const target = document.getElementById(button.dataset.copy);
+          if (!target) return;
+          const original = button.innerHTML;
+          const status = document.getElementById("copy-status");
+          try {
+            await navigator.clipboard.writeText(target.textContent || "");
+            button.innerHTML = '<span aria-hidden="true">✓</span>';
+            button.classList.add("text-mint");
+            if (status) status.textContent = "Install command copied to clipboard.";
+          } catch {
+            button.innerHTML = '<span aria-hidden="true">!</span>';
+            button.setAttribute("title", "Copy is unavailable — select the command manually.");
+            if (status) status.textContent = "Copy unavailable. Select the install command manually.";
+          }
+          setTimeout(() => {
+            button.innerHTML = original;
+            button.classList.remove("text-mint");
+          }, 1600);
+        });
+      });
+    </script>
+  </body>
+</html>

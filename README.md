@@ -41,6 +41,7 @@ Homebrew:
 
 ```bash
 brew tap aadilmallick/openenv
+brew trust aadilmallick/openenv   # Homebrew asks before loading third-party taps
 brew install openenv
 ```
 
@@ -264,6 +265,7 @@ objects can be exposed over MCP without duplicating logic.
 ## Status
 
 Done: CLI, encryption, SDK, tests, agent skill, cross-platform releases, curl and Homebrew installs,
-local MCP server, and the [landing page](https://openenv-cli.netlify.app).
+local MCP server, the [landing page](https://openenv-cli.netlify.app), and a launch video in
+`video/` (`cd video && npx remotion render Launch out/openenv-launch.mp4`).
 
-Next: a Remotion launch video, and whatever the next contributor needs.
+Next: whatever the next contributor needs.
