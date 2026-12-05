@@ -1,0 +1,123 @@
+name: Release
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*"
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Deno
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.9.4
+
+      - name: Check formatting, lint, and types
+        run: |
+          deno fmt --check
+          deno lint
+          deno task check
+
+      - name: Run tests
+        run: deno test -A
+
+  build:
+    name: Build ${{ matrix.name }}
+    needs: test
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            name: linux-x86_64
+            output: openenv-linux-x86_64
+          - target: aarch64-unknown-linux-gnu
+            name: linux-aarch64
+            output: openenv-linux-aarch64
+          - target: x86_64-apple-darwin
+            name: macos-x86_64
+            output: openenv-macos-x86_64
+          - target: aarch64-apple-darwin
+            name: macos-aarch64
+            output: openenv-macos-aarch64
+          - target: x86_64-pc-windows-msvc
+            name: windows-x86_64
+            output: openenv-windows-x86_64.exe
+          - target: aarch64-pc-windows-msvc
+            name: windows-aarch64
+            output: openenv-windows-aarch64.exe
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Deno
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.9.4
+
+      - name: Compile ${{ matrix.name }}
+        run: |
+          deno compile \
+            --allow-read --allow-write --allow-env --allow-run --allow-sys \
+            --target ${{ matrix.target }} \
+            --output ${{ matrix.output }} \
+            main.ts
+
+      - name: Smoke test ${{ matrix.name }}
+        if: matrix.target == 'x86_64-unknown-linux-gnu' || matrix.target == 'x86_64-apple-darwin'
+        run: ./${{ matrix.output }} --version
+
+      - name: Upload ${{ matrix.name }} artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: openenv-${{ matrix.name }}
+          path: ${{ matrix.output }}
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    name: Publish GitHub release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Check out tagged source
+        uses: actions/checkout@v4
+
+      - name: Download compiled binaries
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate checksums and Homebrew formula
+        run: |
+          sh scripts/generate_homebrew_formula.sh \
+            "${GITHUB_REF_NAME}" release-assets release-assets
+
+      - name: Publish release and attach binaries
+        uses: softprops/action-gh-release@v2
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          tag_name: ${{ github.ref_name }}
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          files: release-assets/*

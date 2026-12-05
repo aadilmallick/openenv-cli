@@ -31,18 +31,29 @@ splits the difference:
 
 ## Install
 
-From this repository, with Deno 2.x:
+macOS and Linux, one command (detects OS and CPU, verifies the SHA-256 checksum):
 
 ```bash
-deno install -fg --allow-read --allow-write --allow-env --allow-run --allow-sys -n openenv ./main.ts
+curl -fsSL https://raw.githubusercontent.com/aadilmallick/openenv-cli/main/install.sh | sh
 ```
 
-Or build a standalone binary:
+Homebrew:
+
+```bash
+brew tap aadilmallick/openenv
+brew install openenv
+```
+
+Prebuilt binaries for macOS, Linux, and Windows (Intel and ARM64) are attached to every
+[release](https://github.com/aadilmallick/openenv-cli/releases). Or build from source with Deno 2.x:
 
 ```bash
 deno task compile        # writes dist/openenv
 ./dist/openenv --version
 ```
+
+Pin a version with `OPENENV_VERSION=0.1.0 sh install.sh`, or change the target directory with
+`INSTALL_DIR=~/.local/bin`.
 
 ## Quick start
 
@@ -212,6 +223,29 @@ is missing, you get a clear `VaultError` instead of a hung prompt.
 printing secrets. It covers discovery (`list`, `has`, `keys`), safe consumption (`exec`), safe
 writes (`set --stdin`), exit codes, and troubleshooting.
 
+## MCP server
+
+`openenv mcp` runs a local Model Context Protocol server over stdio, so an agent can read and write
+env files through tools instead of shelling out (or, worse, opening the files):
+
+```bash
+openenv mcp
+```
+
+Register it with an MCP client:
+
+```json
+{
+  "mcpServers": {
+    "openenv": { "command": "openenv", "args": ["mcp"] }
+  }
+}
+```
+
+Tools: `list_env_files`, `keys`, `has`, `get_masked`, `set`, `unset`, `exec`. There is deliberately
+no tool that returns an unmasked value; `exec` is the only way a secret reaches a process, and it
+never prints.
+
 ## Development
 
 ```bash
@@ -228,7 +262,7 @@ objects can be exposed over MCP without duplicating logic.
 
 ## Status
 
-Done: CLI, encryption, SDK, tests, agent skill.
+Done: CLI, encryption, SDK, tests, agent skill, cross-platform releases, curl and Homebrew installs,
+local MCP server, and the [landing page](https://openenv-cli.netlify.app).
 
-Next: GitHub release + cross-platform binaries + install script/Homebrew, local MCP server, landing
-page on Netlify, and a Remotion launch video.
+Next: a Remotion launch video, and whatever the next contributor needs.
