@@ -248,6 +248,14 @@ Tools: `list_env_files`, `keys`, `has`, `get_masked`, `set`, `unset`, `exec`. Th
 no tool that returns an unmasked value; `exec` is the only way a secret reaches a process, and it
 never prints.
 
+## Site
+
+`site/` is a single static page with no build step. Deploy it with the Netlify CLI:
+
+```bash
+netlify deploy --prod --dir=site --no-build
+```
+
 ## Development
 
 ```bash
