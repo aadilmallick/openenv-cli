@@ -1,0 +1,9 @@
+dist/
+.netlify/
+node_modules/
+video/out/
+video/build/
+.DS_Store
+
+# Local key material, if the tool manages secrets:
+# *.{key,enc}

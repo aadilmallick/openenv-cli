@@ -225,6 +225,11 @@ is missing, you get a clear `VaultError` instead of a hung prompt.
 printing secrets. It covers discovery (`list`, `has`, `keys`), safe consumption (`exec`), safe
 writes (`set --stdin`), exit codes, and troubleshooting.
 
+`.agents/skills/ts-cli-skills/` is the generalized version of how this project was built: an
+idea-to-production workflow for any TypeScript/Deno CLI, with the command pattern, testing strategy,
+cross-platform rules, release workflow, installers, docs, landing page theme, and Remotion video —
+plus a `new-cli.ts` scaffolder that writes the whole tree in one command.
+
 ## MCP server
 
 `openenv mcp` runs a local Model Context Protocol server over stdio, so an agent can read and write
