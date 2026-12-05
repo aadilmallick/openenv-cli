@@ -86,6 +86,7 @@ control; it is the local decryption key.
 | `exec <file> -- <cmd...>`  | Run a program with the env file loaded                                  |
 | `encrypt <file>`           | Turn an existing plaintext env file into an encrypted one               |
 | `materialize <file>`       | Write a plaintext copy for tools that need one (`--reveal` for secrets) |
+| `mcp`                      | Serve the same operations over MCP on stdin/stdout                      |
 
 Run `openenv help <command>` for options and examples.
 

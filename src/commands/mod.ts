@@ -8,6 +8,7 @@ import { InitCommand } from "./init.ts";
 import { KeysCommand } from "./keys.ts";
 import { ListCommand } from "./list.ts";
 import { MaterializeCommand } from "./materialize.ts";
+import { McpCommand } from "./mcp.ts";
 import { RemoveCommand } from "./remove.ts";
 import { SetCommand } from "./set.ts";
 import { SourceCommand } from "./source.ts";
@@ -27,6 +28,7 @@ export const commands: Command[] = [
   new ExecCommand(),
   new EncryptCommand(),
   new MaterializeCommand(),
+  new McpCommand(),
 ];
 
 export function findCommand(name: string): Command | undefined {
