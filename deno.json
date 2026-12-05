@@ -15,7 +15,7 @@
   "imports": {
     "@std/assert": "jsr:@std/assert@1"
   },
-  "exclude": [".agents", "dist", "node_modules", "video"],
+  "exclude": [".agents", "dist", "node_modules", "site", "video"],
   "fmt": {
     "lineWidth": 100,
     "semiColons": true,
