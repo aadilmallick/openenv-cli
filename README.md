@@ -221,9 +221,8 @@ is missing, you get a clear `VaultError` instead of a hung prompt.
 
 ## Agent skill
 
-`.agents/skills/openenv/SKILL.md` teaches an agent to use the CLI without reading env files or
-printing secrets. It covers discovery (`list`, `has`, `keys`), safe consumption (`exec`), safe
-writes (`set --stdin`), exit codes, and troubleshooting.
+`skills/openenv-skill/SKILL.md` teaches safe CLI workflows, and `skills/openenv-sdk/SKILL.md`
+covers programmatic use of the SDK.
 
 `.agents/skills/ts-cli-skills/` is the generalized version of how this project was built: an
 idea-to-production workflow for any TypeScript/Deno CLI, with the command pattern, testing strategy,
