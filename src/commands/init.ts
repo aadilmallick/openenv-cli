@@ -181,7 +181,7 @@ export class InitCommand extends Command {
   }
 }
 
-async function ensureGitignored(root: string, entry: string): Promise<boolean> {
+export async function ensureGitignored(root: string, entry: string): Promise<boolean> {
   const path = join(root, ".gitignore");
   const existing = (await readTextIfExists(path)) ?? "";
   const lines = existing.split(/\r?\n/).map((line) => line.trim());

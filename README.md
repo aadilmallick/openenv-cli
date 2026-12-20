@@ -13,6 +13,27 @@ printf '%s' "$TOKEN" | openenv set .env.production API_TOKEN --stdin
 openenv exec .env.production -- npm run deploy
 ```
 
+## Local GUI
+
+Run `openenv gui` and open the private link it prints. Use `openenv gui --root ./my-project` to
+select a different existing directory. The default is the nearest OpenEnv project or the current
+directory. Keep the terminal running. Press Ctrl+C to stop the loopback server and invalidate the
+link. To reload, reopen the original link.
+
+Choose a folder, enter a filename such as `.env` or `.env.production`, and add key/value pairs.
+**Encrypt and save** registers the path in `openenv.json` and writes only encrypted values to
+`<path>.enc`. On first use in a new project it creates a local `.openenv.key` and adds it to
+`.gitignore`. Back up this key privately. Anyone with the key and ciphertext can recover the values.
+Use only trusted projects and avoid concurrent edits. If saving fails, check permissions and the
+project key, inspect `openenv list` for a missing file, then retry. An interrupted setup may leave a
+key without a config. Use `openenv init --sensitive .env` to finish setup with that key.
+
+For example, after saving in the api folder, have your agent run `openenv exec api/.env -- npm test`
+from the root. The GUI never returns saved values to the page. The child process can read them.
+Existing projects need a project-level key filename and noninteractive credentials (set
+OPENENV_PASSPHRASE before starting if required). Use the CLI for plaintext migration, custom
+encrypted paths, multiline values and replacing keys.
+
 ## Why
 
 Agents are useful at exactly the moment they need an API key, a database URL, or a deploy token —
@@ -221,8 +242,8 @@ is missing, you get a clear `VaultError` instead of a hung prompt.
 
 ## Agent skill
 
-`skills/openenv-skill/SKILL.md` teaches safe CLI workflows, and `skills/openenv-sdk/SKILL.md`
-covers programmatic use of the SDK.
+`skills/openenv-skill/SKILL.md` teaches safe CLI workflows, and `skills/openenv-sdk/SKILL.md` covers
+programmatic use of the SDK.
 
 `.agents/skills/ts-cli-skills/` is the generalized version of how this project was built: an
 idea-to-production workflow for any TypeScript/Deno CLI, with the command pattern, testing strategy,

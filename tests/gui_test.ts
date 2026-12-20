@@ -1,0 +1,41 @@
+import { assert, assertEquals, assertRejects } from "@std/assert";
+import { operate } from "../src/commands/gui.ts";
+import { Project } from "../src/project.ts";
+
+Deno.test("GUI creates and extends a CLI-readable nested vault without disclosing values", async () => {
+  const root = await Deno.makeTempDir();
+  try {
+    await Deno.mkdir(root + "/api");
+    const add = (key: string) => operate(root, "api", ".env", [[key, "fake-secret"]]);
+    await add("TOKEN");
+    await add("SECOND");
+    await assertRejects(() => add("TOKEN"));
+    await assertRejects(() => Deno.stat(root + "/api/.env"), Deno.errors.NotFound);
+    assert(!(await Deno.readTextFile(root + "/api/.env.enc")).includes("fake-secret"));
+    const listing = await operate(root, "api");
+    assertEquals(listing.files, ["api/.env"]);
+    assert(!JSON.stringify(listing).includes("fake-secret"));
+    const project = await Project.discover({ root });
+    const doc = await project.read(await project.file("api/.env"));
+    assertEquals(doc.get("TOKEN"), "fake-secret");
+    assertEquals(doc.get("SECOND"), "fake-secret");
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
+});
+Deno.test("GUI rejects traversal, links and plaintext collisions before initialization", async () => {
+  const root = await Deno.makeTempDir();
+  try {
+    await Deno.writeTextFile(root + "/.env", "KEEP=1");
+    await assertRejects(() => operate(root, "", ".env", [["KEY", "test"]]));
+    await assertRejects(() => operate(root, ".."));
+    if (Deno.build.os !== "windows") {
+      await Deno.symlink(root, root + "/link");
+      await assertRejects(() => operate(root, "link"));
+    }
+    assertEquals(await Deno.readTextFile(root + "/.env"), "KEEP=1");
+    await assertRejects(() => Deno.stat(root + "/openenv.json"), Deno.errors.NotFound);
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
+});
