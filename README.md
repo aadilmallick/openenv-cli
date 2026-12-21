@@ -26,7 +26,14 @@ Choose a folder, enter a filename such as `.env` or `.env.production`, and add k
 `.gitignore`. Back up this key privately. Anyone with the key and ciphertext can recover the values.
 Use only trusted projects and avoid concurrent edits. If saving fails, check permissions and the
 project key, inspect `openenv list` for a missing file, then retry. An interrupted setup may leave a
-key without a config. Use `openenv init --sensitive .env` to finish setup with that key.
+key without a config. To reuse that key, unset `OPENENV_PASSPHRASE` before recovery. The init
+command does not inherit the GUI's project selection. Run
+`openenv init --root ./my-project --sensitive .env` with the same root you selected, or change into
+that directory and run `openenv init --sensitive .env` there.
+
+After recovery, change `secrets.keySource` from `"auto"` to `"keyfile"` in that project's
+`openenv.json` before adding secrets. In auto mode, a set `OPENENV_PASSPHRASE` takes priority. Files
+encrypted with that passphrase require it even if you have the key backup.
 
 For example, after saving in the api folder, have your agent run `openenv exec api/.env -- npm test`
 from the root. The GUI never returns saved values to the page. The child process can read them.

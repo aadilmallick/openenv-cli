@@ -39,3 +39,18 @@ Deno.test("GUI rejects traversal, links and plaintext collisions before initiali
     await Deno.remove(root, { recursive: true });
   }
 });
+
+Deno.test("GUI protects the key even after a wildcard gitignore negation", async () => {
+  const root = await Deno.makeTempDir();
+  try {
+    const git = (...args: string[]) => new Deno.Command("git", { cwd: root, args }).output();
+    assert((await git("init", "-q")).success);
+    const rules = "/.openenv.key\n!.openenv.*";
+    await Deno.writeTextFile(root + "/.gitignore", rules);
+    await operate(root, "", ".env", [["TOKEN", "fixture"]]);
+    assert((await git("check-ignore", "-q", "--", ".openenv.key")).success);
+    assert((await Deno.readTextFile(root + "/.gitignore")).startsWith(rules + "\n"));
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
+});
