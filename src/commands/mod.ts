@@ -1,3 +1,4 @@
+import { GuiCommand } from "./gui.ts";
 import type { Command } from "../command.ts";
 import { AddCommand } from "./add.ts";
 import { EncryptCommand } from "./encrypt.ts";
@@ -16,6 +17,7 @@ import { UnsetCommand } from "./unset.ts";
 
 export const commands: Command[] = [
   new InitCommand(),
+  new GuiCommand(),
   new AddCommand(),
   new RemoveCommand(),
   new ListCommand(),

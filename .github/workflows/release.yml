@@ -74,7 +74,7 @@ jobs:
       - name: Compile ${{ matrix.name }}
         run: |
           deno compile \
-            --allow-read --allow-write --allow-env --allow-run --allow-sys \
+            --allow-read --allow-write --allow-env --allow-run --allow-sys --allow-net=127.0.0.1 \
             --target ${{ matrix.target }} \
             --output ${{ matrix.output }} \
             main.ts

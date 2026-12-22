@@ -13,6 +13,34 @@ printf '%s' "$TOKEN" | openenv set .env.production API_TOKEN --stdin
 openenv exec .env.production -- npm run deploy
 ```
 
+## Local GUI
+
+Run `openenv gui` and open the private link it prints. Use `openenv gui --root ./my-project` to
+select a different existing directory. The default is the nearest OpenEnv project or the current
+directory. Keep the terminal running. Press Ctrl+C to stop the loopback server and invalidate the
+link. To reload, reopen the original link.
+
+Choose a folder, enter a filename such as `.env` or `.env.production`, and add key/value pairs.
+**Encrypt and save** registers the path in `openenv.json` and writes only encrypted values to
+`<path>.enc`. On first use in a new project it creates a local `.openenv.key` and adds it to
+`.gitignore`. Back up this key privately. Anyone with the key and ciphertext can recover the values.
+Use only trusted projects and avoid concurrent edits. If saving fails, check permissions and the
+project key, inspect `openenv list` for a missing file, then retry. An interrupted setup may leave a
+key without a config. To reuse that key, unset `OPENENV_PASSPHRASE` before recovery. The init
+command does not inherit the GUI's project selection. Run
+`openenv init --root ./my-project --sensitive .env` with the same root you selected, or change into
+that directory and run `openenv init --sensitive .env` there.
+
+After recovery, change `secrets.keySource` from `"auto"` to `"keyfile"` in that project's
+`openenv.json` before adding secrets. In auto mode, a set `OPENENV_PASSPHRASE` takes priority. Files
+encrypted with that passphrase require it even if you have the key backup.
+
+For example, after saving in the api folder, have your agent run `openenv exec api/.env -- npm test`
+from the root. The GUI never returns saved values to the page. The child process can read them.
+Existing projects need a project-level key filename and noninteractive credentials (set
+OPENENV_PASSPHRASE before starting if required). Use the CLI for plaintext migration, custom
+encrypted paths, multiline values and replacing keys.
+
 ## Why
 
 Agents are useful at exactly the moment they need an API key, a database URL, or a deploy token —
@@ -221,8 +249,8 @@ is missing, you get a clear `VaultError` instead of a hung prompt.
 
 ## Agent skill
 
-`skills/openenv-skill/SKILL.md` teaches safe CLI workflows, and `skills/openenv-sdk/SKILL.md`
-covers programmatic use of the SDK.
+`skills/openenv-skill/SKILL.md` teaches safe CLI workflows, and `skills/openenv-sdk/SKILL.md` covers
+programmatic use of the SDK.
 
 `.agents/skills/ts-cli-skills/` is the generalized version of how this project was built: an
 idea-to-production workflow for any TypeScript/Deno CLI, with the command pattern, testing strategy,

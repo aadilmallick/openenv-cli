@@ -181,11 +181,12 @@ export class InitCommand extends Command {
   }
 }
 
-async function ensureGitignored(root: string, entry: string): Promise<boolean> {
+export async function ensureGitignored(root: string, entry: string): Promise<boolean> {
   const path = join(root, ".gitignore");
   const existing = (await readTextIfExists(path)) ?? "";
-  const lines = existing.split(/\r?\n/).map((line) => line.trim());
-  if (lines.includes(entry) || lines.includes(`/${entry}`)) return false;
+  // Git uses the last matching pattern. An earlier entry may be negated by a glob.
+  const last = existing.split(/\r?\n/).findLast((line) => line !== "" && !line.startsWith("#"));
+  if (last === entry || last === `/${entry}`) return false;
   const separator = existing.length === 0 ? "" : existing.endsWith("\n") ? "" : "\n";
   await writeTextFile(path, `${existing}${separator}${entry}\n`);
   return true;

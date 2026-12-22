@@ -1,0 +1,257 @@
+<!doctype html>
+<html lang=en>
+  <meta charset=utf-8>
+  <meta name=viewport content="width=device-width,initial-scale=1">
+  <title>OpenEnv · Secrets</title>
+  <style>
+  * {
+    box-sizing: border-box;
+  }
+  body {
+    margin: 6vh auto;
+    padding: 0 5%;
+    max-width: 1120px;
+    background: #f5f6f2;
+    color: #182f29;
+    font: 16px/1.5 system-ui;
+    overflow-wrap: anywhere;
+  }
+  header {
+    font: bold 22px monospace;
+    border-bottom: 1px solid #ccd6ce;
+    padding-bottom: 20px;
+  }
+  header span {
+    color: #117854;
+  }
+  main {
+    display: grid;
+    grid-template-columns: 30% 1fr;
+    gap: 5%;
+    margin-top: 36px;
+  }
+  aside,
+  form {
+    min-width: 0;
+  }
+  form {
+    background: white;
+    padding: clamp(18px,4vw,40px);
+    border: 1px solid #dae2dc;
+    border-radius: 16px;
+  }
+  h1 {
+    font-size: 28px;
+    letter-spacing: -1px;
+    margin: 0;
+  }
+  h2,
+  label {
+    font-size: 14px;
+    font-weight: 600;
+    display: block;
+    margin: 22px 0 6px;
+  }
+  h2 {
+    color: #486359;
+    text-transform: uppercase;
+    letter-spacing: 1px;
+    font-size: 12px;
+  }
+  button,
+  input {
+    font: inherit;
+    border: 1px solid #bccdc5;
+    background: white;
+    border-radius: 8px;
+    color: inherit;
+    padding: 10px;
+    max-width: 100%;
+  }
+  button {
+    cursor: pointer;
+    font-weight: 550;
+    font-size: 14px;
+  }
+  button:hover {
+    background: #deeee5;
+  }
+  input {
+    width: 100%;
+    font-family: monospace;
+    margin-top: 5px;
+  }
+  aside button {
+    display: block;
+    width: 100%;
+    text-align: left;
+    background: none;
+    border: 0;
+    overflow-wrap: anywhere;
+  }
+  .row {
+    display: grid;
+    grid-template-columns: 2fr 3fr auto;
+    align-items: end;
+    gap: 10px;
+    margin-bottom: 15px;
+  }
+  #save {
+    background: #086448;
+    color: white;
+    width: 100%;
+    padding: 14px;
+  }
+  fieldset {
+    border: 0;
+    margin: 0;
+    padding: 0;
+    min-width: 0;
+  }
+  p,
+  small {
+    color: #50655e;
+    font-size: 14px;
+  }
+  code {
+    display: block;
+    background: #e9f4ec;
+    padding: 12px;
+    margin: 20px 0;
+  }
+  #msg {
+    font-weight: 600;
+    margin-top: 14px;
+    white-space: pre-wrap;
+  }
+  button:disabled {
+    opacity: .5;
+  }
+  @media (max-width:680px) {
+    main,
+    .row {
+      display: block;
+    }
+    aside {
+      margin-bottom: 24px;
+    }
+    #folders,
+    #files {
+      max-height: 145px;
+      overflow: auto;
+    }
+  }
+  </style>
+  <header><span>&gt;_</span> OpenEnv</header>
+  <main>
+    <aside><h2>Project folders</h2><code id=path></code><div id=folders></div>
+<h2>Registered files</h2><div id=files></div></aside>
+    <form autocomplete=off>
+      <fieldset disabled>
+<h1>Add secrets</h1><p>Only new keys are added. Existing values stay private.</p>
+<label>Environment file<input id=file required value=".env" spellcheck=false></label>
+<div id=rows></div><button type=button id=add>＋ Add variable</button>
+<code id=target></code><p id=setup></p><button id=save>Encrypt and save</button>
+      </fieldset>
+      <div role=status id=msg></div>
+    </form>
+  </main>
+  <script>
+  const $ = (id) => document.getElementById(id), token = location.hash.slice(1);
+  history.replaceState(null, "", "/");
+  let dir = "", dirty = false, busy = false;
+  const form = document.querySelector("form"), field = form.querySelector("fieldset");
+  function preview() {
+    $("target").textContent = "Encrypted file → " + (dir ? dir + "/" : "") + $("file").value + ".enc";
+  }
+  function row() {
+    const r = document.createElement("div");
+    r.className = "row";
+    r.innerHTML =
+      '<label>Key<input required placeholder="API_TOKEN" spellcheck=false pattern="[A-Za-z_][A-Za-z0-9_]*"></label><label>Value<input required type=password autocomplete=new-password placeholder="Secret value"></label><button type=button aria-label="Remove variable">×</button>';
+    r.lastChild.onclick = () => {
+      r.remove();
+      if (!$("rows").children.length) row();
+    };
+    $("rows").append(r);
+    return r.querySelector("input");
+  }
+  row();
+  $("add").onclick = () => row().focus();
+  form.oninput = () => {
+    dirty = true;
+    preview();
+  };
+  onbeforeunload = (e) => {
+    if (dirty) e.preventDefault();
+  };
+  function link(parent, text, action) {
+    const b = document.createElement("button");
+    b.textContent = text;
+    b.onclick = action;
+    $(parent).append(b);
+  }
+  async function request(body) {
+    if (busy) return;
+    busy = true;
+    field.disabled = true;
+    $("msg").textContent = "Working…";
+    try {
+      const res = await fetch("/", {
+        method: "POST",
+        headers: { Authorization: token },
+        body: JSON.stringify(body),
+      });
+      if (!res.ok) throw Error("Open the full session link from OpenEnv.");
+      const data = await res.json();
+      if (data.error) throw Error(data.error);
+      $("msg").textContent = "";
+      return data;
+    } catch (e) {
+      $("msg").textContent = e.message + " Check that OpenEnv is running.";
+    } finally {
+      busy = false;
+      field.disabled = false;
+    }
+  }
+  async function browse(next, name) {
+    const data = await request({ dir: next });
+    if (!data) return;
+    dir = next;
+    if (name) $("file").value = name;
+    $("path").textContent = data.root + (dir ? "/" + dir : "");
+    $("setup").textContent = data.ready
+      ? "Updates openenv.json for new files."
+      : "First save creates openenv.json and a local .openenv.key. Keep the key private and backed up. It will be added to .gitignore.";
+    $("folders").replaceChildren();
+    $("files").replaceChildren();
+    if (dir) link("folders", "↑ Parent folder", () => browse(dir.split("/").slice(0, -1).join("/")));
+    for (const f of data.folders) link("folders", "▸  " + f, () => browse(dir ? dir + "/" + f : f));
+    if (!data.folders.length) $("folders").append("No subfolders");
+    for (const f of data.files) {
+      link("files", f, () => {
+        const parts = f.split("/"), n = parts.pop();
+        browse(parts.join("/"), n);
+      });
+    }
+    if (!data.files.length) $("files").textContent = "No files yet";
+    preview();
+  }
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const rows = Array.from(
+      $("rows").children,
+      (r) => Array.from(r.querySelectorAll("input"), (i) => i.value),
+    );
+    const data = await request({ dir, name: $("file").value, rows });
+    if (!data) return;
+    dirty = false;
+    $("rows").replaceChildren();
+    row();
+    await browse(dir);
+    $("msg").textContent = "Saved " + data.filepath +
+      ".enc\nAgents can use openenv exec with this file from the project root.";
+  };
+  browse("");
+  </script>
+</html>
