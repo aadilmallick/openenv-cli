@@ -247,10 +247,18 @@
     b.onclick = action;
     $(parent).append(b);
   }
+  function syncRetry() {
+    $("retryCleanup").hidden = pendingCleanup.size === 0;
+  }
   function showRemaining(remaining, removed = []) {
     for (const filepath of removed) pendingCleanup.delete(filepath);
-    for (const item of remaining) pendingCleanup.set(item.filepath, item.reason);
-    const entries = Array.from(pendingCleanup, ([filepath, reason]) => ({ filepath, reason }));
+    for (const item of remaining) {
+      pendingCleanup.set(item.filepath, { reason: item.reason, token: item.token });
+    }
+    const entries = Array.from(pendingCleanup, ([filepath, info]) => ({
+      filepath,
+      reason: info.reason,
+    }));
     if (!entries.length) {
       $("retryCleanup").hidden = true;
       return "Plaintext originals were removed.";
@@ -318,6 +326,12 @@
       });
     }
     if (!data.files.length) $("files").textContent = "No files yet";
+    for (const item of data.staged ?? []) {
+      if (!pendingCleanup.has(item.filepath)) {
+        pendingCleanup.set(item.filepath, { reason: item.reason, token: item.token });
+      }
+    }
+    syncRetry();
     preview();
   }
   $("selectAll").onclick = () => {
@@ -345,7 +359,11 @@
   };
   $("retryCleanup").onclick = async () => {
     if (!pendingCleanup.size) return;
-    const data = await request({ dir: "", cleanup: Array.from(pendingCleanup.keys()) }, true);
+    const cleanup = Array.from(pendingCleanup, ([filepath, info]) => ({
+      filepath,
+      token: info.token,
+    }));
+    const data = await request({ dir: "", cleanup }, true);
     if (!data) return;
     await browse();
     $("msg").textContent = "Removed plaintext: " +
