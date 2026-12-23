@@ -3,14 +3,17 @@ import { Command, type CommandContext } from "../command.ts";
 import { Project } from "../project.ts";
 import { createConfig, encryptedPathFor, serializeConfig } from "../config.ts";
 import { DotenvDocument } from "../dotenv.ts";
-import { newKeyMaterial } from "../vault.ts";
+import { newKeyMaterial, Vault } from "../vault.ts";
 import { ensureGitignored } from "./init.ts";
 import page from "../page.html" with { type: "text" };
 
 class Notice extends Error {}
 const ENV_NAME = /^\.env(?:[.][\w-]+)*$/;
-function isEnvName(name: string) {
+function isManualEnvName(name: string) {
   return ENV_NAME.test(name) && !name.endsWith(".enc");
+}
+function isEnvName(name: string) {
+  return name.startsWith(".env") && !name.endsWith(".enc");
 }
 async function exists(path: string) {
   try {
@@ -32,7 +35,23 @@ function validatePart(part: string, message: string) {
   ) throw new Notice(message);
 }
 
-async function scanEnvFiles(root: string, rel = "", out: string[] = []): Promise<string[]> {
+function normalizeEnvRelPath(rel: string): string {
+  if (typeof rel !== "string" || !rel) throw new Notice("Choose a .env file to import.");
+  const parts = rel.split("/");
+  for (const part of parts) validatePart(part, "Invalid file path.");
+  const name = parts[parts.length - 1];
+  if (!isEnvName(name)) {
+    throw new Notice("Only files that match .env* can be imported.");
+  }
+  return parts.join("/");
+}
+
+async function scanEnvFiles(
+  root: string,
+  rel = "",
+  out: string[] = [],
+  skip: Set<string> = new Set(),
+): Promise<string[]> {
   const base = join(root, ...(rel ? rel.split("/") : []));
   const entries = [];
   try {
@@ -43,10 +62,13 @@ async function scanEnvFiles(root: string, rel = "", out: string[] = []): Promise
   for (const entry of entries) {
     if (entry.isSymlink) continue;
     const path = rel ? rel + "/" + entry.name : entry.name;
+    if (skip.has(path)) continue;
     if (entry.isDirectory) {
       if (entry.name === ".git" || entry.name === "node_modules") continue;
-      await scanEnvFiles(root, path, out);
+      await scanEnvFiles(root, path, out, skip);
     } else if (entry.isFile && isEnvName(entry.name)) {
+      const info = await Deno.lstat(join(root, ...path.split("/"))).catch(() => null);
+      if (!info?.isFile || (info.nlink ?? 1) > 1) continue;
       out.push(path);
     }
   }
@@ -55,13 +77,8 @@ async function scanEnvFiles(root: string, rel = "", out: string[] = []): Promise
 
 /** Validates a relative path, rejecting links, traversal and non-.env* names. */
 async function resolveEnvPath(root: string, rel: string): Promise<string> {
-  if (typeof rel !== "string" || !rel) throw new Notice("Choose a .env file to import.");
-  const parts = rel.split("/");
-  for (const part of parts) validatePart(part, "Invalid file path.");
-  const name = parts[parts.length - 1];
-  if (!isEnvName(name)) {
-    throw new Notice("Only files that match .env* can be imported.");
-  }
+  const filepath = normalizeEnvRelPath(rel);
+  const parts = filepath.split("/");
   let current = root;
   for (let index = 0; index < parts.length; index++) {
     current = join(current, parts[index]);
@@ -79,7 +96,7 @@ async function resolveEnvPath(root: string, rel: string): Promise<string> {
       }
     }
   }
-  return parts.join("/");
+  return filepath;
 }
 
 async function prepareVault(
@@ -106,6 +123,20 @@ async function prepareVault(
   return await project.vault();
 }
 
+function importExclusions(config: Awaited<ReturnType<Project["config"]>>) {
+  const sources = new Set<string>([config.secrets.keyFile]);
+  const targets = new Set<string>();
+  for (const entry of config.envFiles) {
+    sources.add(entry.filepath);
+    if (entry.sensitive) {
+      const encrypted = encryptedPathFor(entry);
+      sources.add(encrypted);
+      targets.add(encrypted);
+    }
+  }
+  return { sources, targets };
+}
+
 export async function operate(root: string, dir: string, name?: string, rows?: string[][]) {
   const project = await Project.forInit({ root, interactive: false });
   let folder = root;
@@ -121,10 +152,15 @@ export async function operate(root: string, dir: string, name?: string, rows?: s
   const ready = await exists(project.configPath);
   const config = ready ? await project.config() : createConfig([]);
   if (name === undefined) {
-    const found = (await scanEnvFiles(root, dir)).sort();
+    const skip = new Set<string>([config.secrets.keyFile]);
+    for (const entry of config.envFiles) {
+      skip.add(entry.filepath);
+      if (entry.sensitive) skip.add(encryptedPathFor(entry));
+    }
+    const found = (await scanEnvFiles(root, dir, [], skip)).sort();
     return { root, found, files: config.envFiles.map((f) => f.filepath), ready };
   }
-  if (!isEnvName(name) || !rows?.length) {
+  if (!isManualEnvName(name) || !rows?.length) {
     throw new Notice("Use .env or .env.production and enter a secret.");
   }
   const filepath = dir ? dir + "/" + name : name;
@@ -190,6 +226,56 @@ export async function operate(root: string, dir: string, name?: string, rows?: s
   return { filepath };
 }
 
+interface RemainingPlaintext {
+  filepath: string;
+  reason: string;
+}
+
+async function removePlaintext(
+  root: string,
+  items: { filepath: string; unchanged: (current: string) => boolean }[],
+): Promise<{ removed: string[]; remaining: RemainingPlaintext[] }> {
+  const removed: string[] = [];
+  const remaining: RemainingPlaintext[] = [];
+  for (const item of items) {
+    const full = join(root, ...item.filepath.split("/"));
+    let current: string;
+    try {
+      current = await Deno.readTextFile(full);
+    } catch (e) {
+      if (e instanceof Deno.errors.NotFound) {
+        removed.push(item.filepath);
+        continue;
+      }
+      remaining.push({
+        filepath: item.filepath,
+        reason: "could not read the plaintext file",
+      });
+      continue;
+    }
+    if (!item.unchanged(current)) {
+      remaining.push({
+        filepath: item.filepath,
+        reason: "the plaintext file changed since it was read",
+      });
+      continue;
+    }
+    try {
+      await Deno.remove(full);
+      removed.push(item.filepath);
+    } catch (e) {
+      if (e instanceof Deno.errors.NotFound) removed.push(item.filepath);
+      else {
+        remaining.push({
+          filepath: item.filepath,
+          reason: "could not remove the plaintext file",
+        });
+      }
+    }
+  }
+  return { removed, remaining };
+}
+
 /** Encrypts and registers several existing plaintext .env* files in one step. */
 export async function importEnvFiles(root: string, paths: string[]) {
   const project = await Project.forInit({ root, interactive: false });
@@ -203,28 +289,43 @@ export async function importEnvFiles(root: string, paths: string[]) {
     throw new Notice("GUI requires a project-level key filename.");
   }
   const keyPath = join(root, key);
-  const seen = new Set<string>();
-  const files: { filepath: string; doc: DotenvDocument }[] = [];
+  const { sources, targets } = importExclusions(config);
+  const seenSources = new Set<string>();
+  const seenTargets = new Set<string>();
+  const files: { filepath: string; text: string; doc: DotenvDocument }[] = [];
   for (const raw of paths) {
     const filepath = await resolveEnvPath(root, raw);
-    if (seen.has(filepath)) throw new Notice("The same file was selected more than once.");
-    seen.add(filepath);
-    if (config.envFiles.some((f) => f.filepath === filepath)) {
-      throw new Notice(`${filepath} is already registered in openenv.json.`);
+    if (filepath === key) throw new Notice("The vault key file cannot be imported.");
+    if (seenSources.has(filepath)) throw new Notice("The same file was selected more than once.");
+    seenSources.add(filepath);
+    if (sources.has(filepath)) {
+      throw new Notice(`${filepath} is already registered or reserved.`);
     }
-    if (
-      config.envFiles.some((f) => f.filepath === filepath + ".enc") ||
-      await exists(join(root, filepath + ".enc"))
-    ) throw new Notice(`An encrypted file already exists for ${filepath}.`);
-    const text = await Deno.readTextFile(join(root, ...filepath.split("/")));
-    files.push({ filepath, doc: DotenvDocument.parse(text) });
+    const entry = { filepath, sensitive: true };
+    const target = project.encryptedPathFor(entry);
+    const targetRel = encryptedPathFor(entry);
+    if (target === keyPath || targets.has(targetRel)) {
+      throw new Notice(`The encrypted path for ${filepath} is reserved.`);
+    }
+    if (seenTargets.has(target)) {
+      throw new Notice(`The encrypted path for ${filepath} is used more than once.`);
+    }
+    if (sources.has(targetRel)) {
+      throw new Notice(`The encrypted path for ${filepath} collides with another file.`);
+    }
+    if (await exists(target)) {
+      throw new Notice(`An encrypted file already exists for ${filepath}.`);
+    }
+    seenTargets.add(target);
+    const full = join(root, ...filepath.split("/"));
+    const text = await Deno.readTextFile(full);
+    files.push({ filepath, text, doc: DotenvDocument.parse(text) });
   }
   const vault = await prepareVault(root, project, config, ready);
   const prepared = [];
   for (const { filepath, doc } of files) {
     const entry = { filepath, sensitive: true };
     const target = project.encryptedPathFor(entry);
-    if (target === keyPath) throw new Notice("This encrypted path is reserved.");
     prepared.push({
       filepath,
       entry,
@@ -232,22 +333,87 @@ export async function importEnvFiles(root: string, paths: string[]) {
       payload: await vault.encrypt(doc.toString()),
     });
   }
-  for (const item of prepared) {
-    await Deno.writeTextFile(item.target, item.payload, { mode: 0o600, createNew: true });
+  const written: string[] = [];
+  let committed = false;
+  try {
+    for (const item of prepared) {
+      await Deno.writeTextFile(item.target, item.payload, { mode: 0o600, createNew: true });
+      written.push(item.target);
+    }
+    for (const item of prepared) {
+      config.envFiles.push(item.entry);
+      config.defaultEnvFile ??= item.filepath;
+    }
+    const json = serializeConfig(config);
+    if (ready) await replace(project.configPath, json);
+    else await Deno.writeTextFile(project.configPath, json, { createNew: true });
+    committed = true;
+  } catch (e) {
+    if (!committed) {
+      for (const target of written) {
+        await Deno.remove(target).catch(() => {});
+      }
+    }
+    throw e;
   }
-  for (const item of prepared) {
-    config.envFiles.push(item.entry);
-    config.defaultEnvFile ??= item.filepath;
+  const snapshots = new Map(files.map((item) => [item.filepath, item.text]));
+  const cleanup = await removePlaintext(
+    root,
+    prepared.map((item) => ({
+      filepath: item.filepath,
+      unchanged: (current: string) => current === snapshots.get(item.filepath),
+    })),
+  );
+  const committedPaths = prepared.map((item) => item.filepath);
+  return {
+    imported: committedPaths,
+    committed: committedPaths,
+    removed: cleanup.removed,
+    remaining: cleanup.remaining,
+  };
+}
+
+/** Retries removing plaintext originals after a successful bulk import. */
+export async function cleanupEnvFiles(root: string, paths: string[]) {
+  const project = await Project.forInit({ root, interactive: false });
+  if (!Array.isArray(paths) || paths.length === 0) {
+    throw new Notice("Select at least one .env file to clean up.");
   }
-  const json = serializeConfig(config);
-  if (ready) await replace(project.configPath, json);
-  else await Deno.writeTextFile(project.configPath, json, { createNew: true });
-  for (const item of prepared) {
-    await Deno.remove(join(root, ...item.filepath.split("/"))).catch((e) => {
-      if (!(e instanceof Deno.errors.NotFound)) throw e;
+  const ready = await exists(project.configPath);
+  if (!ready) throw new Notice("No openenv.json found to verify imported files.");
+  const config = await project.config();
+  const key = config.secrets.keyFile;
+  const seen = new Set<string>();
+  const items: { filepath: string; unchanged: (current: string) => boolean }[] = [];
+  for (const raw of paths) {
+    const filepath = normalizeEnvRelPath(raw);
+    if (filepath === key) throw new Notice("The vault key file cannot be cleaned up.");
+    if (seen.has(filepath)) throw new Notice("The same file was selected more than once.");
+    seen.add(filepath);
+    const entry = config.envFiles.find((f) => f.filepath === filepath);
+    if (!entry || !entry.sensitive) {
+      throw new Notice(`${filepath} is not a registered encrypted file.`);
+    }
+    const target = project.encryptedPathFor(entry);
+    if (!(await exists(target))) {
+      throw new Notice(`The encrypted copy for ${filepath} is missing.`);
+    }
+    const payload = await Deno.readTextFile(target);
+    if (!Vault.isEnvelope(payload)) {
+      throw new Notice(`The encrypted copy for ${filepath} is invalid.`);
+    }
+    const decrypted = await (await project.vault()).decrypt(payload);
+    items.push({
+      filepath,
+      unchanged: (current: string) => DotenvDocument.parse(current).toString() === decrypted,
     });
   }
-  return { imported: prepared.map((item) => item.filepath) };
+  const cleanup = await removePlaintext(root, items);
+  return {
+    committed: items.map((item) => item.filepath),
+    removed: cleanup.removed,
+    remaining: cleanup.remaining,
+  };
 }
 
 async function replace(path: string, data: string) {
@@ -298,8 +464,10 @@ export class GuiCommand extends Command {
       if (busy) return Response.json({ error: "Busy. Try again." }, { headers });
       busy = true;
       try {
-        const { dir, name, rows, imports } = await req.json();
-        const data = Array.isArray(imports)
+        const { dir, name, rows, imports, cleanup } = await req.json();
+        const data = Array.isArray(cleanup)
+          ? await cleanupEnvFiles(root, cleanup)
+          : Array.isArray(imports)
           ? await importEnvFiles(root, imports)
           : await operate(root, dir, name, rows);
         return Response.json(data, { headers });
