@@ -236,6 +236,15 @@ interface RemainingPlaintext {
   reason: string;
 }
 
+async function restorePlaintext(backup: string, full: string): Promise<boolean> {
+  try {
+    await Deno.rename(backup, full);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function removePlaintext(
   root: string,
   items: { filepath: string; unchanged: (current: string) => boolean }[],
@@ -244,30 +253,15 @@ async function removePlaintext(
   const remaining: RemainingPlaintext[] = [];
   for (const item of items) {
     const full = join(root, ...item.filepath.split("/"));
-    let current: string;
+    const parts = item.filepath.split("/");
+    const dir = parts.slice(0, -1).join("/");
+    const backupName = `.openenv-cleanup-${crypto.randomUUID()}.tmp`;
+    const backupRel = dir ? `${dir}/${backupName}` : backupName;
+    const backup = join(root, ...backupRel.split("/"));
+    // Move the live pathname out of the way first so a concurrent edit cannot
+    // be lost by the comparison and unlink that follow.
     try {
-      current = await Deno.readTextFile(full);
-    } catch (e) {
-      if (e instanceof Deno.errors.NotFound) {
-        removed.push(item.filepath);
-        continue;
-      }
-      remaining.push({
-        filepath: item.filepath,
-        reason: "could not read the plaintext file",
-      });
-      continue;
-    }
-    if (!item.unchanged(current)) {
-      remaining.push({
-        filepath: item.filepath,
-        reason: "the plaintext file changed since it was read",
-      });
-      continue;
-    }
-    try {
-      await Deno.remove(full);
-      removed.push(item.filepath);
+      await Deno.rename(full, backup);
     } catch (e) {
       if (e instanceof Deno.errors.NotFound) removed.push(item.filepath);
       else {
@@ -276,6 +270,42 @@ async function removePlaintext(
           reason: "could not remove the plaintext file",
         });
       }
+      continue;
+    }
+    let current: string;
+    try {
+      current = await Deno.readTextFile(backup);
+    } catch {
+      const restored = await restorePlaintext(backup, full);
+      remaining.push({
+        filepath: item.filepath,
+        reason: restored
+          ? "could not read the plaintext file"
+          : `could not read the plaintext file; recoverable copy at ${backupRel}`,
+      });
+      continue;
+    }
+    if (!item.unchanged(current)) {
+      const restored = await restorePlaintext(backup, full);
+      remaining.push({
+        filepath: item.filepath,
+        reason: restored
+          ? "the plaintext file changed since it was read"
+          : `the plaintext file changed since it was read; recoverable copy at ${backupRel}`,
+      });
+      continue;
+    }
+    try {
+      await Deno.remove(backup);
+      removed.push(item.filepath);
+    } catch {
+      const restored = await restorePlaintext(backup, full);
+      remaining.push({
+        filepath: item.filepath,
+        reason: restored
+          ? "could not remove the plaintext file"
+          : `could not remove the plaintext file; recoverable copy at ${backupRel}`,
+      });
     }
   }
   return { removed, remaining };
