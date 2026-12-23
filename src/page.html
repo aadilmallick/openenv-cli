@@ -26,7 +26,7 @@
   }
   main {
     display: grid;
-    grid-template-columns: 30% 1fr;
+    grid-template-columns: 32% 1fr;
     gap: 5%;
     margin-top: 36px;
   }
@@ -89,6 +89,31 @@
     border: 0;
     overflow-wrap: anywhere;
   }
+  #import {
+    background: #086448;
+    color: white;
+    border: 0;
+    text-align: center;
+    margin-top: 10px;
+  }
+  #import:hover {
+    background: #0a7354;
+  }
+  #selectAll {
+    margin-top: 10px;
+  }
+  .envfile {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 0;
+    font-family: monospace;
+    font-size: 14px;
+  }
+  .envfile input {
+    width: auto;
+    margin: 0;
+  }
   .row {
     display: grid;
     grid-template-columns: 2fr 3fr auto;
@@ -127,6 +152,11 @@
   button:disabled {
     opacity: .5;
   }
+  hr {
+    border: 0;
+    border-top: 1px solid #e2e9e4;
+    margin: 28px 0;
+  }
   @media (max-width:680px) {
     main,
     .row {
@@ -135,7 +165,7 @@
     aside {
       margin-bottom: 24px;
     }
-    #folders,
+    #found,
     #files {
       max-height: 145px;
       overflow: auto;
@@ -144,12 +174,16 @@
   </style>
   <header><span>&gt;_</span> OpenEnv</header>
   <main>
-    <aside><h2>Project folders</h2><code id=path></code><div id=folders></div>
+    <aside><h2>Project</h2><code id=path></code>
+<h2>.env* files</h2><p>Only files that match <code style="display:inline;padding:2px 5px;margin:0">.env*</code> in this project are shown.</p>
+<div id=found></div><button type=button id=selectAll>Select all</button>
+<button type=button id=import>Import selected files</button>
 <h2>Registered files</h2><div id=files></div></aside>
     <form autocomplete=off>
       <fieldset disabled>
 <h1>Add secrets</h1><p>Only new keys are added. Existing values stay private.</p>
-<label>Environment file<input id=file required value=".env" spellcheck=false></label>
+<label>Environment file<input id=file required value=".env" spellcheck=false list=envnames></label>
+<datalist id=envnames></datalist>
 <div id=rows></div><button type=button id=add>＋ Add variable</button>
 <code id=target></code><p id=setup></p><button id=save>Encrypt and save</button>
       </fieldset>
@@ -191,10 +225,11 @@
     b.onclick = action;
     $(parent).append(b);
   }
-  async function request(body) {
+  async function request(body, keepField) {
     if (busy) return;
     busy = true;
-    field.disabled = true;
+    if (!keepField) field.disabled = true;
+    $("import").disabled = true;
     $("msg").textContent = "Working…";
     try {
       const res = await fetch("/", {
@@ -211,32 +246,65 @@
       $("msg").textContent = e.message + " Check that OpenEnv is running.";
     } finally {
       busy = false;
-      field.disabled = false;
+      if (!keepField) field.disabled = false;
+      $("import").disabled = false;
     }
   }
-  async function browse(next, name) {
-    const data = await request({ dir: next });
+  async function browse() {
+    const data = await request({ dir: "" });
     if (!data) return;
-    dir = next;
-    if (name) $("file").value = name;
-    $("path").textContent = data.root + (dir ? "/" + dir : "");
+    $("path").textContent = data.root;
     $("setup").textContent = data.ready
       ? "Updates openenv.json for new files."
       : "First save creates openenv.json and a local .openenv.key. Keep the key private and backed up. It will be added to .gitignore.";
-    $("folders").replaceChildren();
+    $("found").replaceChildren();
     $("files").replaceChildren();
-    if (dir) link("folders", "↑ Parent folder", () => browse(dir.split("/").slice(0, -1).join("/")));
-    for (const f of data.folders) link("folders", "▸  " + f, () => browse(dir ? dir + "/" + f : f));
-    if (!data.folders.length) $("folders").append("No subfolders");
+    $("envnames").replaceChildren();
+    for (const f of data.found) {
+      const label = document.createElement("label");
+      label.className = "envfile";
+      const box = document.createElement("input");
+      box.type = "checkbox";
+      box.value = f;
+      label.append(box, f);
+      $("found").append(label);
+      const option = document.createElement("option");
+      option.value = f.split("/").pop();
+      $("envnames").append(option);
+    }
+    if (!data.found.length) $("found").textContent = "No .env* files found";
     for (const f of data.files) {
       link("files", f, () => {
         const parts = f.split("/"), n = parts.pop();
-        browse(parts.join("/"), n);
+        dir = parts.join("/");
+        $("file").value = n;
+        preview();
       });
     }
     if (!data.files.length) $("files").textContent = "No files yet";
     preview();
   }
+  $("selectAll").onclick = () => {
+    const boxes = Array.from($("found").querySelectorAll("input[type=checkbox]"));
+    const allChecked = boxes.length > 0 && boxes.every((b) => b.checked);
+    for (const b of boxes) b.checked = !allChecked;
+  };
+  $("import").onclick = async () => {
+    const imports = Array.from(
+      $("found").querySelectorAll("input[type=checkbox]:checked"),
+      (b) => b.value,
+    );
+    if (!imports.length) {
+      $("msg").textContent = "Select at least one .env* file to import.";
+      return;
+    }
+    const data = await request({ dir: "", imports }, true);
+    if (!data) return;
+    dirty = false;
+    await browse();
+    $("msg").textContent = "Imported " + data.imported.join(", ") +
+      ".\nEncrypted copies are registered in openenv.json. Plaintext originals were removed.";
+  };
   form.onsubmit = async (e) => {
     e.preventDefault();
     const rows = Array.from(
@@ -248,10 +316,10 @@
     dirty = false;
     $("rows").replaceChildren();
     row();
-    await browse(dir);
+    await browse();
     $("msg").textContent = "Saved " + data.filepath +
       ".enc\nAgents can use openenv exec with this file from the project root.";
   };
-  browse("");
+  browse();
   </script>
 </html>
