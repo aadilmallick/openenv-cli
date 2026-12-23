@@ -72,6 +72,9 @@ Deno.test("GUI lists all .env* glob names and skips hard links and symlinks", as
       await Deno.writeTextFile(root + "/notes.txt", "x");
       await Deno.link(root + "/notes.txt", root + "/.env.hard");
       await Deno.symlink(root + "/.env.local", root + "/.env.sym");
+      await Deno.writeTextFile(root + "/.env.bad ", "F=7\n");
+      await Deno.mkdir(root + "/odd ");
+      await Deno.writeTextFile(root + "/odd /.env", "G=8\n");
     }
     const listing = await operate(root, "");
     assertEquals(listing.found, [
@@ -232,6 +235,32 @@ Deno.test("GUI rolls back outputs and keeps plaintext if saving config fails", a
     assertEquals(retry.imported, ["api/.env"]);
   } finally {
     await Deno.chmod(root, 0o755).catch(() => {});
+    await Deno.remove(root, { recursive: true });
+  }
+});
+
+Deno.test("GUI removes a newly created key when the first import fails", async () => {
+  if (Deno.build.os === "windows") return;
+  const root = await Deno.makeTempDir();
+  try {
+    await Deno.mkdir(root + "/api");
+    await Deno.writeTextFile(root + "/.env", "ROOT=1\n");
+    await Deno.writeTextFile(root + "/api/.env", "API=2\n");
+    await Deno.chmod(root + "/api", 0o555);
+    try {
+      await assertRejects(() => importEnvFiles(root, [".env", "api/.env"]));
+    } finally {
+      await Deno.chmod(root + "/api", 0o755);
+    }
+    await assertRejects(() => Deno.stat(root + "/.openenv.key"), Deno.errors.NotFound);
+    await assertRejects(() => Deno.stat(root + "/.env.enc"), Deno.errors.NotFound);
+    await assertRejects(() => Deno.stat(root + "/openenv.json"), Deno.errors.NotFound);
+    assertEquals(await Deno.readTextFile(root + "/.env"), "ROOT=1\n");
+    assertEquals(await Deno.readTextFile(root + "/api/.env"), "API=2\n");
+    const retry = await importEnvFiles(root, [".env", "api/.env"]);
+    assertEquals(retry.imported, [".env", "api/.env"]);
+  } finally {
+    await Deno.chmod(root + "/api", 0o755).catch(() => {});
     await Deno.remove(root, { recursive: true });
   }
 });
