@@ -99,7 +99,9 @@
   #import:hover {
     background: #0a7354;
   }
-  #selectAll {
+  #selectAll,
+  #retryCleanup,
+  #rootDir {
     margin-top: 10px;
   }
   .envfile {
@@ -152,6 +154,9 @@
   button:disabled {
     opacity: .5;
   }
+  [hidden] {
+    display: none !important;
+  }
   hr {
     border: 0;
     border-top: 1px solid #e2e9e4;
@@ -175,13 +180,16 @@
   <header><span>&gt;_</span> OpenEnv</header>
   <main>
     <aside><h2>Project</h2><code id=path></code>
-<h2>.env* files</h2><p>Only files that match <code style="display:inline;padding:2px 5px;margin:0">.env*</code> in this project are shown.</p>
+<h2>.env* files</h2><p>Only unregistered files that match <code style="display:inline;padding:2px 5px;margin:0">.env*</code> in this project are shown.</p>
 <div id=found></div><button type=button id=selectAll>Select all</button>
 <button type=button id=import>Import selected files</button>
+<button type=button id=retryCleanup hidden>Retry plaintext cleanup</button>
 <h2>Registered files</h2><div id=files></div></aside>
     <form autocomplete=off>
       <fieldset disabled>
 <h1>Add secrets</h1><p>Only new keys are added. Existing values stay private.</p>
+<label>Folder (relative to project root)<input id=dirInput placeholder="Project root" spellcheck=false></label>
+<button type=button id=rootDir>Use project root</button>
 <label>Environment file<input id=file required value=".env" spellcheck=false list=envnames></label>
 <datalist id=envnames></datalist>
 <div id=rows></div><button type=button id=add>＋ Add variable</button>
@@ -193,8 +201,12 @@
   <script>
   const $ = (id) => document.getElementById(id), token = location.hash.slice(1);
   history.replaceState(null, "", "/");
-  let dir = "", dirty = false, busy = false;
+  let dir = "", dirty = false, busy = false, pendingCleanup = [];
   const form = document.querySelector("form"), field = form.querySelector("fieldset");
+  const dirInput = $("dirInput");
+  function cleanDir(value) {
+    return value.trim().replace(/^\/+|\/+$/g, "");
+  }
   function preview() {
     $("target").textContent = "Encrypted file → " + (dir ? dir + "/" : "") + $("file").value + ".enc";
   }
@@ -212,6 +224,15 @@
   }
   row();
   $("add").onclick = () => row().focus();
+  dirInput.oninput = () => {
+    dir = cleanDir(dirInput.value);
+    preview();
+  };
+  $("rootDir").onclick = () => {
+    dir = "";
+    dirInput.value = "";
+    preview();
+  };
   form.oninput = () => {
     dirty = true;
     preview();
@@ -224,6 +245,18 @@
     b.textContent = text;
     b.onclick = action;
     $(parent).append(b);
+  }
+  function showRemaining(remaining) {
+    if (!remaining.length) {
+      pendingCleanup = [];
+      $("retryCleanup").hidden = true;
+      return "Plaintext originals were removed.";
+    }
+    pendingCleanup = remaining.map((item) => item.filepath);
+    $("retryCleanup").hidden = false;
+    return "Plaintext originals still present: " +
+      remaining.map((item) => item.filepath + " (" + item.reason + ")").join(", ") +
+      ".\nThe encrypted copies are saved. Retry plaintext cleanup when ready.";
   }
   async function request(body, keepField) {
     if (busy) return;
@@ -277,6 +310,7 @@
       link("files", f, () => {
         const parts = f.split("/"), n = parts.pop();
         dir = parts.join("/");
+        dirInput.value = dir;
         $("file").value = n;
         preview();
       });
@@ -300,10 +334,19 @@
     }
     const data = await request({ dir: "", imports }, true);
     if (!data) return;
-    dirty = false;
     await browse();
     $("msg").textContent = "Imported " + data.imported.join(", ") +
-      ".\nEncrypted copies are registered in openenv.json. Plaintext originals were removed.";
+      ".\nEncrypted copies are registered in openenv.json." +
+      (data.remaining ? "\n" + showRemaining(data.remaining) : "");
+  };
+  $("retryCleanup").onclick = async () => {
+    if (!pendingCleanup.length) return;
+    const data = await request({ dir: "", cleanup: pendingCleanup }, true);
+    if (!data) return;
+    await browse();
+    $("msg").textContent = "Removed plaintext: " +
+      (data.removed.length ? data.removed.join(", ") : "none") + ".\n" +
+      showRemaining(data.remaining ?? []);
   };
   form.onsubmit = async (e) => {
     e.preventDefault();
@@ -311,7 +354,7 @@
       $("rows").children,
       (r) => Array.from(r.querySelectorAll("input"), (i) => i.value),
     );
-    const data = await request({ dir, name: $("file").value, rows });
+    const data = await request({ dir: cleanDir(dirInput.value), name: $("file").value, rows });
     if (!data) return;
     dirty = false;
     $("rows").replaceChildren();
