@@ -282,6 +282,12 @@ Deno.test("GUI cleanup retry removes unchanged plaintext and preserves edits", a
     assertEquals(changed.remaining.length, 1);
     assertEquals(changed.remaining[0].filepath, ".env");
     assertEquals(await Deno.readTextFile(root + "/.env"), "A=changed\n");
+    assertEquals(
+      (await Array.fromAsync(Deno.readDir(root))).map((e) => e.name).filter((n) =>
+        n.startsWith(".openenv-cleanup-")
+      ),
+      [],
+    );
     await Deno.writeTextFile(root + "/.env.local", "B=2\n");
     await assertRejects(() => cleanupEnvFiles(root, [".env.local"]));
     await assertRejects(() => cleanupEnvFiles(root, ["config.json"]));
