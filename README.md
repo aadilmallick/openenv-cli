@@ -20,14 +20,16 @@ select a different existing directory. The default is the nearest OpenEnv projec
 directory. Keep the terminal running. Press Ctrl+C to stop the loopback server and invalidate the
 link. To reload, reopen the original link.
 
-Choose a folder, enter a filename such as `.env` or `.env.production`, and add key/value pairs.
-**Encrypt and save** registers the path in `openenv.json` and writes only encrypted values to
-`<path>.enc`. On first use in a new project it creates a local `.openenv.key` and adds it to
-`.gitignore`. Back up this key privately. Anyone with the key and ciphertext can recover the values.
-Use only trusted projects and avoid concurrent edits. If saving fails, check permissions and the
-project key, inspect `openenv list` for a missing file, then retry. An interrupted setup may leave a
-key without a config. To reuse that key, unset `OPENENV_PASSPHRASE` before recovery. The init
-command does not inherit the GUI's project selection. Run
+The sidebar shows only files that match the `.env*` glob in your project, including dotfiles. Select
+one or more of them and choose **Import selected files** to encrypt and register them all at once;
+the plaintext originals are removed. You can also enter a filename such as `.env` or
+`.env.production` and add key/value pairs. **Encrypt and save** registers the path in `openenv.json`
+and writes only encrypted values to `<path>.enc`. On first use in a new project it creates a local
+`.openenv.key` and adds it to `.gitignore`. Back up this key privately. Anyone with the key and
+ciphertext can recover the values. Use only trusted projects and avoid concurrent edits. If saving
+fails, check permissions and the project key, inspect `openenv list` for a missing file, then retry.
+An interrupted setup may leave a key without a config. To reuse that key, unset `OPENENV_PASSPHRASE`
+before recovery. The init command does not inherit the GUI's project selection. Run
 `openenv init --root ./my-project --sensitive .env` with the same root you selected, or change into
 that directory and run `openenv init --sensitive .env` there.
 
