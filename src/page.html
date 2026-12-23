@@ -201,7 +201,8 @@
   <script>
   const $ = (id) => document.getElementById(id), token = location.hash.slice(1);
   history.replaceState(null, "", "/");
-  let dir = "", dirty = false, busy = false, pendingCleanup = [];
+  let dir = "", dirty = false, busy = false;
+  const pendingCleanup = new Map();
   const form = document.querySelector("form"), field = form.querySelector("fieldset");
   const dirInput = $("dirInput");
   function cleanDir(value) {
@@ -246,16 +247,17 @@
     b.onclick = action;
     $(parent).append(b);
   }
-  function showRemaining(remaining) {
-    if (!remaining.length) {
-      pendingCleanup = [];
+  function showRemaining(remaining, removed = []) {
+    for (const filepath of removed) pendingCleanup.delete(filepath);
+    for (const item of remaining) pendingCleanup.set(item.filepath, item.reason);
+    const entries = Array.from(pendingCleanup, ([filepath, reason]) => ({ filepath, reason }));
+    if (!entries.length) {
       $("retryCleanup").hidden = true;
       return "Plaintext originals were removed.";
     }
-    pendingCleanup = remaining.map((item) => item.filepath);
     $("retryCleanup").hidden = false;
     return "Plaintext originals still present: " +
-      remaining.map((item) => item.filepath + " (" + item.reason + ")").join(", ") +
+      entries.map((item) => item.filepath + " (" + item.reason + ")").join(", ") +
       ".\nThe encrypted copies are saved. Retry plaintext cleanup when ready.";
   }
   async function request(body, keepField) {
@@ -336,17 +338,19 @@
     if (!data) return;
     await browse();
     $("msg").textContent = "Imported " + data.imported.join(", ") +
-      ".\nEncrypted copies are registered in openenv.json." +
-      (data.remaining ? "\n" + showRemaining(data.remaining) : "");
+      ".\nEncrypted copies are registered in openenv.json.\n" + showRemaining(
+        data.remaining ?? [],
+        data.removed ?? [],
+      );
   };
   $("retryCleanup").onclick = async () => {
-    if (!pendingCleanup.length) return;
-    const data = await request({ dir: "", cleanup: pendingCleanup }, true);
+    if (!pendingCleanup.size) return;
+    const data = await request({ dir: "", cleanup: Array.from(pendingCleanup.keys()) }, true);
     if (!data) return;
     await browse();
     $("msg").textContent = "Removed plaintext: " +
       (data.removed.length ? data.removed.join(", ") : "none") + ".\n" +
-      showRemaining(data.remaining ?? []);
+      showRemaining(data.remaining ?? [], data.removed ?? []);
   };
   form.onsubmit = async (e) => {
     e.preventDefault();
