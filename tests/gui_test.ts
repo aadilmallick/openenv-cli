@@ -1,7 +1,14 @@
 import { assert, assertEquals, assertRejects } from "@std/assert";
-import { cleanupEnvFiles, importEnvFiles, operate } from "../src/commands/gui.ts";
+import {
+  cleanupEnvFiles,
+  guiTestHooks,
+  importEnvFiles,
+  operate,
+  snapshotToken,
+} from "../src/commands/gui.ts";
 import { Project } from "../src/project.ts";
 import { Vault } from "../src/vault.ts";
+import { DotenvDocument } from "../src/dotenv.ts";
 
 Deno.test("GUI creates and extends a CLI-readable nested vault without disclosing values", async () => {
   const root = await Deno.makeTempDir();
@@ -170,7 +177,9 @@ Deno.test("GUI rejects the vault key and encrypted paths as import sources", asy
     await assertRejects(() => importEnvFiles(root, [".env.payload"]));
     assertEquals(await Deno.readTextFile(root + "/.env.key"), keyText);
     assertEquals(await Deno.readTextFile(root + "/.env.payload"), "{}");
-    await assertRejects(() => cleanupEnvFiles(root, [".env.key"]));
+    await assertRejects(() =>
+      cleanupEnvFiles(root, [{ filepath: ".env.key", token: "0".repeat(64) }])
+    );
     assertEquals(await Deno.readTextFile(root + "/.env.key"), keyText);
   } finally {
     await Deno.remove(root, { recursive: true });
@@ -271,13 +280,14 @@ Deno.test("GUI cleanup retry removes unchanged plaintext and preserves edits", a
     await Deno.writeTextFile(root + "/.env", "A=one\n");
     const imported = await importEnvFiles(root, [".env"]);
     assertEquals(imported.remaining, []);
+    const token = await snapshotToken(".env", "A=one\n");
     await Deno.writeTextFile(root + "/.env", "A=one\n");
-    const unchanged = await cleanupEnvFiles(root, [".env"]);
+    const unchanged = await cleanupEnvFiles(root, [{ filepath: ".env", token }]);
     assertEquals(unchanged.removed, [".env"]);
     assertEquals(unchanged.remaining, []);
     await assertRejects(() => Deno.stat(root + "/.env"), Deno.errors.NotFound);
     await Deno.writeTextFile(root + "/.env", "A=changed\n");
-    const changed = await cleanupEnvFiles(root, [".env"]);
+    const changed = await cleanupEnvFiles(root, [{ filepath: ".env", token }]);
     assertEquals(changed.removed, []);
     assertEquals(changed.remaining.length, 1);
     assertEquals(changed.remaining[0].filepath, ".env");
@@ -289,9 +299,216 @@ Deno.test("GUI cleanup retry removes unchanged plaintext and preserves edits", a
       [],
     );
     await Deno.writeTextFile(root + "/.env.local", "B=2\n");
-    await assertRejects(() => cleanupEnvFiles(root, [".env.local"]));
-    await assertRejects(() => cleanupEnvFiles(root, ["config.json"]));
+    await assertRejects(() => cleanupEnvFiles(root, [{ filepath: ".env.local", token }]));
+    await assertRejects(() => cleanupEnvFiles(root, [{ filepath: "config.json", token }]));
+    await assertRejects(() => cleanupEnvFiles(root, [{ filepath: ".env", token: "bad" }]));
   } finally {
+    await Deno.remove(root, { recursive: true });
+  }
+});
+
+Deno.test("GUI cleanup rejects a symlinked parent folder and keeps external plaintext", async () => {
+  if (Deno.build.os === "windows") return;
+  const root = await Deno.makeTempDir();
+  const outside = await Deno.makeTempDir();
+  try {
+    await Deno.mkdir(root + "/api");
+    await Deno.writeTextFile(root + "/api/.env", "A=one\n");
+    await importEnvFiles(root, ["api/.env"]);
+    await Deno.copyFile(root + "/api/.env.enc", outside + "/.env.enc");
+    await Deno.remove(root + "/api", { recursive: true });
+    await Deno.symlink(outside, root + "/api");
+    await Deno.writeTextFile(outside + "/.env", "A=one\n");
+    const token = await snapshotToken("api/.env", "A=one\n");
+    await assertRejects(
+      () => cleanupEnvFiles(root, [{ filepath: "api/.env", token }]),
+      Error,
+      "contains a link",
+    );
+    assertEquals(await Deno.readTextFile(outside + "/.env"), "A=one\n");
+    assertEquals(
+      (await Array.fromAsync(Deno.readDir(outside))).map((e) => e.name).filter((n) =>
+        n.startsWith(".openenv-cleanup-")
+      ),
+      [],
+    );
+  } finally {
+    await Deno.remove(root, { recursive: true });
+    await Deno.remove(outside, { recursive: true });
+  }
+});
+
+Deno.test("GUI cleanup restore never overwrites a newer live file", async () => {
+  const root = await Deno.makeTempDir();
+  try {
+    const token = await snapshotToken(".env", "A=one\n");
+    await Deno.writeTextFile(root + "/.env", "A=one\n");
+    await importEnvFiles(root, [".env"]);
+    await Deno.writeTextFile(root + "/.env", "A=two\n");
+    guiTestHooks.afterStage = async (filepath) => {
+      if (filepath === ".env") await Deno.writeTextFile(root + "/.env", "A=newer\n");
+    };
+    const result = await cleanupEnvFiles(root, [{ filepath: ".env", token }]);
+    assertEquals(result.removed, []);
+    assertEquals(result.remaining.length, 1);
+    assert(result.remaining[0].reason.includes(".openenv-cleanup-"));
+    assertEquals(await Deno.readTextFile(root + "/.env"), "A=newer\n");
+    const staged = (await Array.fromAsync(Deno.readDir(root)))
+      .map((e) => e.name)
+      .filter((n) => n.startsWith(".openenv-cleanup-"));
+    assertEquals(staged.length, 1);
+    assertEquals(await Deno.readTextFile(root + "/" + staged[0]), "A=two\n");
+  } finally {
+    guiTestHooks.afterStage = undefined;
+    await Deno.remove(root, { recursive: true });
+  }
+});
+
+Deno.test("GUI cleanup reports plaintext recreated during cleanup", async () => {
+  const root = await Deno.makeTempDir();
+  try {
+    const token = await snapshotToken(".env", "A=one\n");
+    await Deno.writeTextFile(root + "/.env", "A=one\n");
+    await importEnvFiles(root, [".env"]);
+    await Deno.writeTextFile(root + "/.env", "A=one\n");
+    guiTestHooks.afterBackupRemoved = async (filepath) => {
+      if (filepath === ".env") await Deno.writeTextFile(root + "/.env", "NEW=1\n");
+    };
+    const result = await cleanupEnvFiles(root, [{ filepath: ".env", token }]);
+    assertEquals(result.removed, []);
+    assertEquals(result.remaining.length, 1);
+    assert(result.remaining[0].reason.includes("recreated"));
+    assertEquals(await Deno.readTextFile(root + "/.env"), "NEW=1\n");
+    assertEquals(
+      (await Array.fromAsync(Deno.readDir(root))).map((e) => e.name).filter((n) =>
+        n.startsWith(".openenv-cleanup-")
+      ),
+      [],
+    );
+  } finally {
+    guiTestHooks.afterBackupRemoved = undefined;
+    await Deno.remove(root, { recursive: true });
+  }
+});
+
+Deno.test("GUI recovers staged cleanup copies after a reload", async () => {
+  const root = await Deno.makeTempDir();
+  try {
+    const token = await snapshotToken(".env", "A=one\n");
+    await Deno.writeTextFile(root + "/.env", "A=one\n");
+    await importEnvFiles(root, [".env"]);
+    const stagedName = `.openenv-cleanup-.env-${crypto.randomUUID()}.tmp`;
+    await Deno.writeTextFile(root + "/" + stagedName, "A=one\n");
+    const listing = await operate(root, "");
+    const staged = listing.staged ?? [];
+    assertEquals(staged.length, 1);
+    assertEquals(staged[0].filepath, ".env");
+    assertEquals(staged[0].token, token);
+    const recovered = await cleanupEnvFiles(root, [{ filepath: ".env", token }]);
+    assertEquals(recovered.removed, [".env"]);
+    await assertRejects(() => Deno.stat(root + "/" + stagedName), Deno.errors.NotFound);
+    assertEquals((await operate(root, "")).staged, []);
+    await Deno.writeTextFile(root + "/" + stagedName, "A=one\n");
+    await Deno.writeTextFile(root + "/.env", "A=one\n");
+    const conflict = await cleanupEnvFiles(root, [{ filepath: ".env", token }]);
+    assertEquals(conflict.removed, []);
+    assertEquals(conflict.remaining.length, 1);
+    assert(conflict.remaining[0].reason.includes("recoverable"));
+    assertEquals(await Deno.readTextFile(root + "/.env"), "A=one\n");
+    assertEquals(await Deno.readTextFile(root + "/" + stagedName), "A=one\n");
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
+});
+
+Deno.test("GUI resumes an interrupted import when the encrypted output matches", async () => {
+  const root = await Deno.makeTempDir();
+  try {
+    await operate(root, "", ".env.local", [["X", "1"]]);
+    const project = await Project.discover({ root });
+    const vault = await project.vault();
+    const payload = await vault.encrypt(DotenvDocument.parse("A=1\n").toString());
+    await Deno.writeTextFile(root + "/.env", "A=1\n");
+    await Deno.writeTextFile(root + "/.env.enc", payload);
+    await Deno.chmod(root + "/.env", 0o600);
+    const resumed = await importEnvFiles(root, [".env"]);
+    assertEquals(resumed.imported, [".env"]);
+    assertEquals(resumed.removed, [".env"]);
+    await assertRejects(() => Deno.stat(root + "/.env"), Deno.errors.NotFound);
+    assertEquals(await Deno.readTextFile(root + "/.env.enc"), payload);
+    const config = JSON.parse(await Deno.readTextFile(root + "/openenv.json"));
+    assertEquals(config.envFiles.map((f: { filepath: string }) => f.filepath), [
+      ".env.local",
+      ".env",
+    ]);
+    const other = await vault.encrypt(DotenvDocument.parse("B=other\n").toString());
+    await Deno.writeTextFile(root + "/.env.production", "B=2\n");
+    await Deno.writeTextFile(root + "/.env.production.enc", other);
+    await assertRejects(
+      () => importEnvFiles(root, [".env.production"]),
+      Error,
+      "An unregistered encrypted file already exists for .env.production",
+    );
+    assertEquals(await Deno.readTextFile(root + "/.env.production"), "B=2\n");
+    assertEquals(await Deno.readTextFile(root + "/.env.production.enc"), other);
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
+});
+
+Deno.test("GUI rollback removes files created before a write failure", async () => {
+  const root = await Deno.makeTempDir();
+  try {
+    await Deno.mkdir(root + "/api");
+    await Deno.writeTextFile(root + "/.env", "A=1\n");
+    await Deno.writeTextFile(root + "/api/.env", "B=2\n");
+    guiTestHooks.afterCreate = (path) => {
+      if (path === root + "/api/.env.enc") throw new Error("simulated output failure");
+    };
+    await assertRejects(
+      () => importEnvFiles(root, [".env", "api/.env"]),
+      Error,
+      "simulated output failure",
+    );
+    await assertRejects(() => Deno.stat(root + "/.env.enc"), Deno.errors.NotFound);
+    await assertRejects(() => Deno.stat(root + "/api/.env.enc"), Deno.errors.NotFound);
+    await assertRejects(() => Deno.stat(root + "/openenv.json"), Deno.errors.NotFound);
+    await assertRejects(() => Deno.stat(root + "/.openenv.key"), Deno.errors.NotFound);
+    assertEquals(await Deno.readTextFile(root + "/.env"), "A=1\n");
+    assertEquals(await Deno.readTextFile(root + "/api/.env"), "B=2\n");
+
+    guiTestHooks.afterCreate = (path) => {
+      if (path === root + "/openenv.json") throw new Error("simulated config failure");
+    };
+    await assertRejects(
+      () => importEnvFiles(root, [".env", "api/.env"]),
+      Error,
+      "simulated config failure",
+    );
+    await assertRejects(() => Deno.stat(root + "/openenv.json"), Deno.errors.NotFound);
+    await assertRejects(() => Deno.stat(root + "/.openenv.key"), Deno.errors.NotFound);
+    await assertRejects(() => Deno.stat(root + "/.env.enc"), Deno.errors.NotFound);
+    await assertRejects(() => Deno.stat(root + "/api/.env.enc"), Deno.errors.NotFound);
+    assertEquals(await Deno.readTextFile(root + "/.env"), "A=1\n");
+    assertEquals(await Deno.readTextFile(root + "/api/.env"), "B=2\n");
+
+    guiTestHooks.afterCreate = undefined;
+    await importEnvFiles(root, [".env"]);
+    await Deno.writeTextFile(root + "/.env.local", "C=3\n");
+    guiTestHooks.afterCreate = (path) => {
+      if (path === root + "/.env.local.enc") throw new Error("simulated update failure");
+    };
+    await assertRejects(
+      () => importEnvFiles(root, [".env.local"]),
+      Error,
+      "simulated update failure",
+    );
+    await assertRejects(() => Deno.stat(root + "/.env.local.enc"), Deno.errors.NotFound);
+    assertEquals(await Deno.readTextFile(root + "/.env.local"), "C=3\n");
+    const config = JSON.parse(await Deno.readTextFile(root + "/openenv.json"));
+    assertEquals(config.envFiles.map((f: { filepath: string }) => f.filepath), [".env"]);
+  } finally {
+    guiTestHooks.afterCreate = undefined;
     await Deno.remove(root, { recursive: true });
   }
 });
