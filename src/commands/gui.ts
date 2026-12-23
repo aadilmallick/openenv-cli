@@ -61,6 +61,11 @@ async function scanEnvFiles(
   }
   for (const entry of entries) {
     if (entry.isSymlink) continue;
+    try {
+      validatePart(entry.name, "Invalid file path.");
+    } catch {
+      continue;
+    }
     const path = rel ? rel + "/" + entry.name : entry.name;
     if (skip.has(path)) continue;
     if (entry.isDirectory) {
@@ -353,6 +358,7 @@ export async function importEnvFiles(root: string, paths: string[]) {
       for (const target of written) {
         await Deno.remove(target).catch(() => {});
       }
+      if (!ready) await Deno.remove(keyPath).catch(() => {});
     }
     throw e;
   }
