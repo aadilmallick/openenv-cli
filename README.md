@@ -20,7 +20,17 @@ select a different existing directory. The default is the nearest OpenEnv projec
 directory. Keep the terminal running. Press Ctrl+C to stop the loopback server and invalidate the
 link. To reload, reopen the original link.
 
-Choose a folder, enter a filename such as `.env` or `.env.production`, and add key/value pairs.
+The sidebar shows only unregistered files that match the `.env*` glob in your project, including
+dotfiles. Select one or more of them and choose **Import selected files** to encrypt and register
+them all at once; the plaintext originals are removed when they still match what was read. If a
+plaintext file is changed during import or cannot be removed, the page lists it and offers **Retry
+plaintext cleanup**, which removes only unchanged copies of the imported snapshot. Cleanup retries
+carry a token from that snapshot, so a file later recreated by `openenv set` and `openenv
+materialize` is kept. Staged cleanup copies (`.openenv-cleanup-*.tmp`) are listed when the page
+reloads and recovered on retry. An interrupted import whose `.enc` output matches the plaintext is
+resumed; an unrelated `.enc` file blocks the import and the page names the file to remove. You can
+also enter a folder relative to the project root (for example `api`) and a filename such as `.env`
+or `.env.production` and add key/value pairs; **Use project root** clears the folder.
 **Encrypt and save** registers the path in `openenv.json` and writes only encrypted values to
 `<path>.enc`. On first use in a new project it creates a local `.openenv.key` and adds it to
 `.gitignore`. Back up this key privately. Anyone with the key and ciphertext can recover the values.
