@@ -9,6 +9,18 @@ import page from "../page.html" with { type: "text" };
 
 class Notice extends Error {}
 const ENV_NAME = /^\.env(?:[.][\w-]+)*$/;
+const TOKEN_PATTERN = /^[0-9a-f]{64}$/;
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const STAGE_PREFIX = ".openenv-cleanup-";
+const STAGE_SUFFIX = ".tmp";
+
+/** Test seams for failures and races that are hard to trigger from outside. */
+export const guiTestHooks: {
+  afterCreate?: (path: string) => void;
+  afterStage?: (filepath: string) => void | Promise<void>;
+  afterBackupRemoved?: (filepath: string) => void | Promise<void>;
+} = {};
+
 function isManualEnvName(name: string) {
   return ENV_NAME.test(name) && !name.endsWith(".enc");
 }
@@ -27,6 +39,17 @@ async function exists(path: string) {
     throw e;
   }
 }
+async function lstatOrNull(path: string): Promise<Deno.FileInfo | null> {
+  try {
+    return await Deno.lstat(path);
+  } catch (e) {
+    if (e instanceof Deno.errors.NotFound) return null;
+    throw e;
+  }
+}
+function isRegularFile(info: Deno.FileInfo | null): info is Deno.FileInfo {
+  return !!info && info.isFile && !info.isSymlink && (info.nlink ?? 1) <= 1;
+}
 
 function validatePart(part: string, message: string) {
   if (
@@ -44,6 +67,45 @@ function normalizeEnvRelPath(rel: string): string {
     throw new Notice("Only files that match .env* can be imported.");
   }
   return parts.join("/");
+}
+
+/** Binds a cleanup token to both the file path and its snapshot text. */
+export async function snapshotToken(filepath: string, text: string): Promise<string> {
+  const bytes = new TextEncoder().encode(filepath + "\0" + text);
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  return Array.from(digest, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/** Recovers the original .env* name from a staged cleanup file name. */
+function stagedBaseName(name: string): string | null {
+  if (!name.startsWith(STAGE_PREFIX) || !name.endsWith(STAGE_SUFFIX)) return null;
+  const core = name.slice(STAGE_PREFIX.length, -STAGE_SUFFIX.length);
+  const split = core.length - 37;
+  if (split <= 0 || core[split] !== "-") return null;
+  if (!UUID_PATTERN.test(core.slice(split + 1))) return null;
+  const base = core.slice(0, split);
+  return isEnvName(base) ? base : null;
+}
+
+/** Checks the existing ancestor folders of a relative path without following links. */
+async function checkAncestors(
+  root: string,
+  filepath: string,
+): Promise<"ok" | "missing" | "unsafe"> {
+  const parts = filepath.split("/");
+  let current = root;
+  for (let index = 0; index < parts.length - 1; index++) {
+    current = join(current, parts[index]);
+    let info: Deno.FileInfo;
+    try {
+      info = await Deno.lstat(current);
+    } catch (e) {
+      if (e instanceof Deno.errors.NotFound) return "missing";
+      throw e;
+    }
+    if (info.isSymlink || !info.isDirectory) return "unsafe";
+  }
+  return "ok";
 }
 
 async function scanEnvFiles(
@@ -80,11 +142,95 @@ async function scanEnvFiles(
   return out;
 }
 
+/** Lists staged cleanup copies left behind by an interrupted cleanup. */
+async function scanStaged(
+  root: string,
+  rel = "",
+  out: { filepath: string; backup: string; full: string }[] = [],
+): Promise<{ filepath: string; backup: string; full: string }[]> {
+  const dir = join(root, ...(rel ? rel.split("/") : []));
+  const entries = [];
+  try {
+    for await (const entry of Deno.readDir(dir)) entries.push(entry);
+  } catch {
+    return out;
+  }
+  for (const entry of entries) {
+    if (entry.isSymlink) continue;
+    try {
+      validatePart(entry.name, "Invalid file path.");
+    } catch {
+      continue;
+    }
+    const path = rel ? rel + "/" + entry.name : entry.name;
+    if (entry.isDirectory) {
+      if (entry.name === ".git" || entry.name === "node_modules") continue;
+      await scanStaged(root, path, out);
+    } else if (entry.isFile) {
+      const base = stagedBaseName(entry.name);
+      if (!base) continue;
+      const full = join(root, ...path.split("/"));
+      const info = await lstatOrNull(full);
+      if (!isRegularFile(info)) continue;
+      out.push({ filepath: rel ? rel + "/" + base : base, backup: path, full });
+    }
+  }
+  return out;
+}
+
+/** Lists staged cleanup copies with a token derived from the staged content. */
+async function listStaged(root: string) {
+  const staged = [];
+  for (const item of await scanStaged(root)) {
+    let text: string;
+    try {
+      text = await Deno.readTextFile(item.full);
+    } catch {
+      continue;
+    }
+    staged.push({
+      filepath: item.filepath,
+      backup: item.backup,
+      reason: `recoverable cleanup copy at ${item.backup}`,
+      token: await snapshotToken(item.filepath, text),
+    });
+  }
+  return staged;
+}
+
+/** Lists staged cleanup copies that name the given plaintext file. */
+async function stagedFilesFor(root: string, filepath: string) {
+  const parts = filepath.split("/");
+  const base = parts[parts.length - 1];
+  const dirRel = parts.slice(0, -1).join("/");
+  const dir = dirRel ? join(root, ...dirRel.split("/")) : root;
+  const out: { rel: string; full: string }[] = [];
+  try {
+    for await (const entry of Deno.readDir(dir)) {
+      if (entry.isSymlink || !entry.isFile) continue;
+      if (stagedBaseName(entry.name) !== base) continue;
+      const rel = dirRel ? dirRel + "/" + entry.name : entry.name;
+      const full = join(root, ...rel.split("/"));
+      const info = await lstatOrNull(full);
+      if (!isRegularFile(info)) continue;
+      out.push({ rel, full });
+    }
+  } catch {
+    // Missing or unreadable folder means no staged copies are visible.
+  }
+  return out;
+}
+
 /** Validates a relative path, rejecting links, traversal and non-.env* names. */
-async function resolveEnvPath(root: string, rel: string): Promise<string> {
+async function resolveEnvPath(
+  root: string,
+  rel: string,
+): Promise<{ filepath: string; dev: number | null; ino: number | null }> {
   const filepath = normalizeEnvRelPath(rel);
   const parts = filepath.split("/");
   let current = root;
+  let dev: number | null = null;
+  let ino: number | null = null;
   for (let index = 0; index < parts.length; index++) {
     current = join(current, parts[index]);
     const info = await Deno.lstat(current).catch((e) => {
@@ -99,9 +245,27 @@ async function resolveEnvPath(root: string, rel: string): Promise<string> {
       if (!info.isFile || (info.nlink ?? 1) > 1) {
         throw new Notice("Choose a regular file without links.");
       }
+      dev = info.dev ?? null;
+      ino = info.ino ?? null;
     }
   }
-  return filepath;
+  return { filepath, dev, ino };
+}
+
+/** Creates a new file and adds it to `tracked` before writing the data. */
+async function writeNewFile(path: string, data: string, mode: number, tracked: string[]) {
+  const file = await Deno.open(path, { write: true, createNew: true, mode });
+  tracked.push(path);
+  try {
+    guiTestHooks.afterCreate?.(path);
+    await file.write(new TextEncoder().encode(data));
+  } finally {
+    try {
+      file.close();
+    } catch {
+      // The descriptor is already closed or unusable.
+    }
+  }
 }
 
 async function prepareVault(
@@ -109,6 +273,7 @@ async function prepareVault(
   project: Project,
   config: Awaited<ReturnType<Project["config"]>>,
   ready: boolean,
+  tracked: string[],
 ) {
   const key = config.secrets.keyFile;
   if (!key || /[\\/:]/.test(key) || key === "." || key === "..") {
@@ -121,7 +286,7 @@ async function prepareVault(
     }
     await exists(join(root, ".gitignore"));
     await ensureGitignored(root, key);
-    await Deno.writeTextFile(keyPath, newKeyMaterial() + "\n", { mode: 0o600, createNew: true });
+    await writeNewFile(keyPath, newKeyMaterial() + "\n", 0o600, tracked);
     config.secrets.keySource = "keyfile";
     project.setConfig(config);
   }
@@ -163,7 +328,13 @@ export async function operate(root: string, dir: string, name?: string, rows?: s
       if (entry.sensitive) skip.add(encryptedPathFor(entry));
     }
     const found = (await scanEnvFiles(root, dir, [], skip)).sort();
-    return { root, found, files: config.envFiles.map((f) => f.filepath), ready };
+    return {
+      root,
+      found,
+      files: config.envFiles.map((f) => f.filepath),
+      ready,
+      staged: await listStaged(root),
+    };
   }
   if (!isManualEnvName(name) || !rows?.length) {
     throw new Notice("Use .env or .env.production and enter a secret.");
@@ -234,79 +405,175 @@ export async function operate(root: string, dir: string, name?: string, rows?: s
 interface RemainingPlaintext {
   filepath: string;
   reason: string;
+  token: string;
 }
 
-async function restorePlaintext(backup: string, full: string): Promise<boolean> {
+/** Restores a staged file without replacing any file recreated at the live path. */
+async function restorePlaintext(
+  root: string,
+  filepath: string,
+  backup: string,
+  full: string,
+): Promise<boolean> {
+  if ((await checkAncestors(root, filepath)) !== "ok") return false;
   try {
-    await Deno.rename(backup, full);
+    await Deno.link(backup, full);
+  } catch {
+    return false;
+  }
+  try {
+    await Deno.remove(backup);
     return true;
   } catch {
     return false;
   }
 }
 
+async function cleanupOne(
+  root: string,
+  item: { filepath: string; token: string },
+): Promise<RemainingPlaintext | "removed"> {
+  const full = join(root, ...item.filepath.split("/"));
+  const ancestorState = await checkAncestors(root, item.filepath);
+  if (ancestorState === "unsafe") {
+    return {
+      filepath: item.filepath,
+      reason: "the folder path contains a link or invalid folder",
+      token: item.token,
+    };
+  }
+  const staged = ancestorState === "ok" ? await stagedFilesFor(root, item.filepath) : [];
+  const backupNote = staged.length ? `; recoverable copy at ${staged[0].rel}` : "";
+
+  if (ancestorState === "ok") {
+    const leaf = await lstatOrNull(full);
+    if (leaf) {
+      if (!isRegularFile(leaf)) {
+        return {
+          filepath: item.filepath,
+          reason: "the plaintext path is not a regular file" + backupNote,
+          token: item.token,
+        };
+      }
+      if (staged.length) {
+        return {
+          filepath: item.filepath,
+          reason: "a recoverable cleanup copy already exists" + backupNote,
+          token: item.token,
+        };
+      }
+      const parts = item.filepath.split("/");
+      const base = parts[parts.length - 1];
+      const dir = parts.slice(0, -1).join("/");
+      const backupName = `${STAGE_PREFIX}${base}-${crypto.randomUUID()}${STAGE_SUFFIX}`;
+      const backupRel = dir ? `${dir}/${backupName}` : backupName;
+      const backup = join(root, ...backupRel.split("/"));
+      // Move the live pathname out of the way first so a concurrent edit cannot
+      // be lost by the comparison and unlink that follow.
+      try {
+        await Deno.rename(full, backup);
+      } catch (e) {
+        if (e instanceof Deno.errors.NotFound) return "removed";
+        return {
+          filepath: item.filepath,
+          reason: "could not remove the plaintext file",
+          token: item.token,
+        };
+      }
+      await guiTestHooks.afterStage?.(item.filepath);
+      let current: string;
+      try {
+        current = await Deno.readTextFile(backup);
+      } catch {
+        const restored = await restorePlaintext(root, item.filepath, backup, full);
+        return {
+          filepath: item.filepath,
+          reason: restored
+            ? "could not read the plaintext file"
+            : `could not read the plaintext file; recoverable copy at ${backupRel}`,
+          token: item.token,
+        };
+      }
+      if (await snapshotToken(item.filepath, current) !== item.token) {
+        const restored = await restorePlaintext(root, item.filepath, backup, full);
+        return {
+          filepath: item.filepath,
+          reason: restored
+            ? "the plaintext file changed since it was read"
+            : `the plaintext file changed since it was read; recoverable copy at ${backupRel}`,
+          token: item.token,
+        };
+      }
+      try {
+        await Deno.remove(backup);
+      } catch {
+        const restored = await restorePlaintext(root, item.filepath, backup, full);
+        return {
+          filepath: item.filepath,
+          reason: restored
+            ? "could not remove the plaintext file"
+            : `could not remove the plaintext file; recoverable copy at ${backupRel}`,
+          token: item.token,
+        };
+      }
+      await guiTestHooks.afterBackupRemoved?.(item.filepath);
+      if (await lstatOrNull(full)) {
+        return {
+          filepath: item.filepath,
+          reason: "the plaintext file was recreated during cleanup",
+          token: item.token,
+        };
+      }
+      return "removed";
+    }
+  }
+
+  if (!staged.length) return "removed";
+  let allRemoved = true;
+  let reason = "";
+  for (const copy of staged) {
+    let text: string;
+    try {
+      text = await Deno.readTextFile(copy.full);
+    } catch {
+      allRemoved = false;
+      reason = `could not read the recoverable copy at ${copy.rel}`;
+      continue;
+    }
+    if (await snapshotToken(item.filepath, text) !== item.token) {
+      const restored = await restorePlaintext(root, item.filepath, copy.full, full);
+      allRemoved = false;
+      reason = restored
+        ? "the plaintext file changed since it was read"
+        : `the plaintext file changed since it was read; recoverable copy at ${copy.rel}`;
+      continue;
+    }
+    try {
+      await Deno.remove(copy.full);
+    } catch {
+      allRemoved = false;
+      reason = `could not remove the recoverable copy at ${copy.rel}`;
+      continue;
+    }
+    if (await lstatOrNull(full)) {
+      allRemoved = false;
+      reason = "the plaintext file was recreated during cleanup";
+    }
+  }
+  if (allRemoved) return "removed";
+  return { filepath: item.filepath, reason, token: item.token };
+}
+
 async function removePlaintext(
   root: string,
-  items: { filepath: string; unchanged: (current: string) => boolean }[],
+  items: { filepath: string; token: string }[],
 ): Promise<{ removed: string[]; remaining: RemainingPlaintext[] }> {
   const removed: string[] = [];
   const remaining: RemainingPlaintext[] = [];
   for (const item of items) {
-    const full = join(root, ...item.filepath.split("/"));
-    const parts = item.filepath.split("/");
-    const dir = parts.slice(0, -1).join("/");
-    const backupName = `.openenv-cleanup-${crypto.randomUUID()}.tmp`;
-    const backupRel = dir ? `${dir}/${backupName}` : backupName;
-    const backup = join(root, ...backupRel.split("/"));
-    // Move the live pathname out of the way first so a concurrent edit cannot
-    // be lost by the comparison and unlink that follow.
-    try {
-      await Deno.rename(full, backup);
-    } catch (e) {
-      if (e instanceof Deno.errors.NotFound) removed.push(item.filepath);
-      else {
-        remaining.push({
-          filepath: item.filepath,
-          reason: "could not remove the plaintext file",
-        });
-      }
-      continue;
-    }
-    let current: string;
-    try {
-      current = await Deno.readTextFile(backup);
-    } catch {
-      const restored = await restorePlaintext(backup, full);
-      remaining.push({
-        filepath: item.filepath,
-        reason: restored
-          ? "could not read the plaintext file"
-          : `could not read the plaintext file; recoverable copy at ${backupRel}`,
-      });
-      continue;
-    }
-    if (!item.unchanged(current)) {
-      const restored = await restorePlaintext(backup, full);
-      remaining.push({
-        filepath: item.filepath,
-        reason: restored
-          ? "the plaintext file changed since it was read"
-          : `the plaintext file changed since it was read; recoverable copy at ${backupRel}`,
-      });
-      continue;
-    }
-    try {
-      await Deno.remove(backup);
-      removed.push(item.filepath);
-    } catch {
-      const restored = await restorePlaintext(backup, full);
-      remaining.push({
-        filepath: item.filepath,
-        reason: restored
-          ? "could not remove the plaintext file"
-          : `could not remove the plaintext file; recoverable copy at ${backupRel}`,
-      });
-    }
+    const result = await cleanupOne(root, item);
+    if (result === "removed") removed.push(item.filepath);
+    else remaining.push(result);
   }
   return { removed, remaining };
 }
@@ -329,7 +596,7 @@ export async function importEnvFiles(root: string, paths: string[]) {
   const seenTargets = new Set<string>();
   const files: { filepath: string; text: string; doc: DotenvDocument }[] = [];
   for (const raw of paths) {
-    const filepath = await resolveEnvPath(root, raw);
+    const { filepath, dev, ino } = await resolveEnvPath(root, raw);
     if (filepath === key) throw new Notice("The vault key file cannot be imported.");
     if (seenSources.has(filepath)) throw new Notice("The same file was selected more than once.");
     seenSources.add(filepath);
@@ -348,32 +615,74 @@ export async function importEnvFiles(root: string, paths: string[]) {
     if (sources.has(targetRel)) {
       throw new Notice(`The encrypted path for ${filepath} collides with another file.`);
     }
-    if (await exists(target)) {
-      throw new Notice(`An encrypted file already exists for ${filepath}.`);
-    }
     seenTargets.add(target);
     const full = join(root, ...filepath.split("/"));
     const text = await Deno.readTextFile(full);
+    const after = await lstatOrNull(full);
+    const changed = (await checkAncestors(root, filepath)) !== "ok" || !isRegularFile(after) ||
+      (dev !== null && ino !== null && after.dev !== null && after.ino !== null &&
+        (after.dev !== dev || after.ino !== ino));
+    if (changed) throw new Notice(`${filepath} changed while it was read. Try again.`);
     files.push({ filepath, text, doc: DotenvDocument.parse(text) });
   }
-  const vault = await prepareVault(root, project, config, ready);
-  const prepared = [];
-  for (const { filepath, doc } of files) {
-    const entry = { filepath, sensitive: true };
-    const target = project.encryptedPathFor(entry);
-    prepared.push({
-      filepath,
-      entry,
-      target,
-      payload: await vault.encrypt(doc.toString()),
-    });
-  }
+  const prepared: {
+    filepath: string;
+    entry: { filepath: string; sensitive: boolean };
+    target: string;
+    targetRel: string;
+    payload: string;
+    expected: string;
+    token: string;
+    reuse: boolean;
+  }[] = [];
   const written: string[] = [];
   let committed = false;
   try {
+    const vault = await prepareVault(root, project, config, ready, written);
+    for (const { filepath, text, doc } of files) {
+      const entry = { filepath, sensitive: true };
+      const target = project.encryptedPathFor(entry);
+      const targetRel = encryptedPathFor(entry);
+      const expected = doc.toString();
+      const payload = await vault.encrypt(expected);
+      if (await checkAncestors(root, targetRel) === "unsafe") {
+        throw new Notice(`The encrypted path for ${filepath} contains a link or invalid folder.`);
+      }
+      const existingTarget = await lstatOrNull(target);
+      let reuse = false;
+      if (existingTarget) {
+        let decrypted = "";
+        if (isRegularFile(existingTarget)) {
+          try {
+            decrypted = await vault.decrypt(await Deno.readTextFile(target));
+          } catch {
+            // Keep decrypted empty so the mismatch path reports the problem.
+          }
+        }
+        if (
+          !isRegularFile(existingTarget) ||
+          DotenvDocument.parse(decrypted).toString() !== expected
+        ) {
+          throw new Notice(
+            `An unregistered encrypted file already exists for ${filepath}. Remove ${targetRel} and retry.`,
+          );
+        }
+        reuse = true;
+      }
+      prepared.push({
+        filepath,
+        entry,
+        target,
+        targetRel,
+        payload,
+        expected,
+        token: await snapshotToken(filepath, text),
+        reuse,
+      });
+    }
     for (const item of prepared) {
-      await Deno.writeTextFile(item.target, item.payload, { mode: 0o600, createNew: true });
-      written.push(item.target);
+      if (item.reuse) continue;
+      await writeNewFile(item.target, item.payload, 0o600, written);
     }
     for (const item of prepared) {
       config.envFiles.push(item.entry);
@@ -381,24 +690,19 @@ export async function importEnvFiles(root: string, paths: string[]) {
     }
     const json = serializeConfig(config);
     if (ready) await replace(project.configPath, json);
-    else await Deno.writeTextFile(project.configPath, json, { createNew: true });
+    else await writeNewFile(project.configPath, json, 0o600, written);
     committed = true;
   } catch (e) {
     if (!committed) {
-      for (const target of written) {
-        await Deno.remove(target).catch(() => {});
+      for (const path of written.reverse()) {
+        await Deno.remove(path).catch(() => {});
       }
-      if (!ready) await Deno.remove(keyPath).catch(() => {});
     }
     throw e;
   }
-  const snapshots = new Map(files.map((item) => [item.filepath, item.text]));
   const cleanup = await removePlaintext(
     root,
-    prepared.map((item) => ({
-      filepath: item.filepath,
-      unchanged: (current: string) => current === snapshots.get(item.filepath),
-    })),
+    prepared.map((item) => ({ filepath: item.filepath, token: item.token })),
   );
   const committedPaths = prepared.map((item) => item.filepath);
   return {
@@ -409,10 +713,15 @@ export async function importEnvFiles(root: string, paths: string[]) {
   };
 }
 
+export interface CleanupRequest {
+  filepath: string;
+  token: string;
+}
+
 /** Retries removing plaintext originals after a successful bulk import. */
-export async function cleanupEnvFiles(root: string, paths: string[]) {
+export async function cleanupEnvFiles(root: string, requests: CleanupRequest[]) {
   const project = await Project.forInit({ root, interactive: false });
-  if (!Array.isArray(paths) || paths.length === 0) {
+  if (!Array.isArray(requests) || requests.length === 0) {
     throw new Notice("Select at least one .env file to clean up.");
   }
   const ready = await exists(project.configPath);
@@ -420,9 +729,15 @@ export async function cleanupEnvFiles(root: string, paths: string[]) {
   const config = await project.config();
   const key = config.secrets.keyFile;
   const seen = new Set<string>();
-  const items: { filepath: string; unchanged: (current: string) => boolean }[] = [];
-  for (const raw of paths) {
-    const filepath = normalizeEnvRelPath(raw);
+  const items: { filepath: string; token: string }[] = [];
+  for (const raw of requests) {
+    if (
+      !raw || typeof raw !== "object" || typeof raw.filepath !== "string" ||
+      typeof raw.token !== "string" || !TOKEN_PATTERN.test(raw.token)
+    ) {
+      throw new Notice("Invalid cleanup request. Reload the page and retry.");
+    }
+    const filepath = normalizeEnvRelPath(raw.filepath);
     if (filepath === key) throw new Notice("The vault key file cannot be cleaned up.");
     if (seen.has(filepath)) throw new Notice("The same file was selected more than once.");
     seen.add(filepath);
@@ -430,19 +745,20 @@ export async function cleanupEnvFiles(root: string, paths: string[]) {
     if (!entry || !entry.sensitive) {
       throw new Notice(`${filepath} is not a registered encrypted file.`);
     }
+    const targetRel = encryptedPathFor(entry);
     const target = project.encryptedPathFor(entry);
-    if (!(await exists(target))) {
+    if (await checkAncestors(root, targetRel) === "unsafe") {
+      throw new Notice(`The encrypted path for ${filepath} contains a link or invalid folder.`);
+    }
+    if (!isRegularFile(await lstatOrNull(target))) {
       throw new Notice(`The encrypted copy for ${filepath} is missing.`);
     }
     const payload = await Deno.readTextFile(target);
     if (!Vault.isEnvelope(payload)) {
       throw new Notice(`The encrypted copy for ${filepath} is invalid.`);
     }
-    const decrypted = await (await project.vault()).decrypt(payload);
-    items.push({
-      filepath,
-      unchanged: (current: string) => DotenvDocument.parse(current).toString() === decrypted,
-    });
+    await (await project.vault()).decrypt(payload);
+    items.push({ filepath, token: raw.token });
   }
   const cleanup = await removePlaintext(root, items);
   return {
