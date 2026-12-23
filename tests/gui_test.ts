@@ -1,5 +1,5 @@
 import { assert, assertEquals, assertRejects } from "@std/assert";
-import { operate } from "../src/commands/gui.ts";
+import { importEnvFiles, operate } from "../src/commands/gui.ts";
 import { Project } from "../src/project.ts";
 
 Deno.test("GUI creates and extends a CLI-readable nested vault without disclosing values", async () => {
@@ -35,6 +35,52 @@ Deno.test("GUI rejects traversal, links and plaintext collisions before initiali
     }
     assertEquals(await Deno.readTextFile(root + "/.env"), "KEEP=1");
     await assertRejects(() => Deno.stat(root + "/openenv.json"), Deno.errors.NotFound);
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
+});
+
+Deno.test("GUI lists only .env* files including dotfiles", async () => {
+  const root = await Deno.makeTempDir();
+  try {
+    await Deno.mkdir(root + "/api");
+    await Deno.writeTextFile(root + "/.env", "A=1");
+    await Deno.writeTextFile(root + "/.env.local", "B=2");
+    await Deno.writeTextFile(root + "/api/.env.production", "C=3");
+    await Deno.writeTextFile(root + "/config.json", "{}");
+    await Deno.writeTextFile(root + "/.env.example.enc", "{}");
+    const listing = await operate(root, "");
+    assertEquals(listing.found, [".env", ".env.local", "api/.env.production"]);
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
+});
+
+Deno.test("GUI bulk import encrypts several .env* files at once", async () => {
+  const root = await Deno.makeTempDir();
+  try {
+    await Deno.mkdir(root + "/api");
+    await Deno.writeTextFile(root + "/.env", "A=one\nB=two\n");
+    await Deno.writeTextFile(root + "/.env.local", "C=three\n");
+    await Deno.writeTextFile(root + "/api/.env.production", "D=four");
+    await Deno.writeTextFile(root + "/config.json", "{}");
+    const result = await importEnvFiles(root, [".env", ".env.local", "api/.env.production"]);
+    assertEquals(result.imported, [".env", ".env.local", "api/.env.production"]);
+    for (const path of [".env", ".env.local", "api/.env.production"]) {
+      await assertRejects(() => Deno.stat(root + "/" + path), Deno.errors.NotFound);
+      assert(!(await Deno.readTextFile(root + "/" + path + ".enc")).includes("one"));
+    }
+    assertEquals(await Deno.readTextFile(root + "/config.json"), "{}");
+    const listing = await operate(root, "");
+    assertEquals(listing.files, [".env", ".env.local", "api/.env.production"]);
+    assertEquals(listing.found, []);
+    const project = await Project.discover({ root });
+    const local = await project.read(await project.file(".env.local"));
+    assertEquals(local.get("C"), "three");
+    const prod = await project.read(await project.file("api/.env.production"));
+    assertEquals(prod.get("D"), "four");
+    await assertRejects(() => importEnvFiles(root, ["config.json"]));
+    await assertRejects(() => importEnvFiles(root, ["../.env"]));
   } finally {
     await Deno.remove(root, { recursive: true });
   }
