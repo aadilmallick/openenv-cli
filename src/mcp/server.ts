@@ -1,5 +1,6 @@
 import { maskValue } from "../mask.ts";
 import type { Project } from "../project.ts";
+import { VERSION } from "../version.ts";
 
 /**
  * A small Model Context Protocol server over stdio (JSON-RPC 2.0, one message
@@ -98,7 +99,7 @@ async function dispatch(
           result: {
             protocolVersion: typeof requested === "string" ? requested : PROTOCOL_VERSION,
             capabilities: { tools: { listChanged: false } },
-            serverInfo: { name: "openenv", version: "0.1.0" },
+            serverInfo: { name: "openenv", version: VERSION },
             instructions: "Use list_env_files, keys, has, and get_masked to inspect env files. " +
               "Values from sensitive files are always masked; run programs with exec instead of " +
               "trying to read secrets.",

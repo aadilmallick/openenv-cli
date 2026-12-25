@@ -25,12 +25,13 @@ dotfiles. Select one or more of them and choose **Import selected files** to enc
 them all at once; the plaintext originals are removed when they still match what was read. If a
 plaintext file is changed during import or cannot be removed, the page lists it and offers **Retry
 plaintext cleanup**, which removes only unchanged copies of the imported snapshot. Cleanup retries
-carry a token from that snapshot, so a file later recreated by `openenv set` and `openenv
-materialize` is kept. Staged cleanup copies (`.openenv-cleanup-*.tmp`) are listed when the page
-reloads and recovered on retry. An interrupted import whose `.enc` output matches the plaintext is
-resumed; an unrelated `.enc` file blocks the import and the page names the file to remove. You can
-also enter a folder relative to the project root (for example `api`) and a filename such as `.env`
-or `.env.production` and add key/value pairs; **Use project root** clears the folder.
+carry a token from that snapshot, so a file later recreated by `openenv set` and
+`openenv
+materialize` is kept. Staged cleanup copies (`.openenv-cleanup-*.tmp`) are listed when the
+page reloads and recovered on retry. An interrupted import whose `.enc` output matches the plaintext
+is resumed; an unrelated `.enc` file blocks the import and the page names the file to remove. You
+can also enter a folder relative to the project root (for example `api`) and a filename such as
+`.env` or `.env.production` and add key/value pairs; **Use project root** clears the folder.
 **Encrypt and save** registers the path in `openenv.json` and writes only encrypted values to
 `<path>.enc`. On first use in a new project it creates a local `.openenv.key` and adds it to
 `.gitignore`. Back up this key privately. Anyone with the key and ciphertext can recover the values.
@@ -91,7 +92,7 @@ deno task compile        # writes dist/openenv
 ./dist/openenv --version
 ```
 
-Pin a version with `OPENENV_VERSION=0.1.0 sh install.sh`, or change the target directory with
+Pin a version with `OPENENV_VERSION=0.2.0 sh install.sh`, or change the target directory with
 `INSTALL_DIR=~/.local/bin`.
 
 ## Quick start

@@ -372,7 +372,7 @@ Deno.test("help and version are available without a project", async () => {
     const run = makeRunner(dir);
     const help = await run("help");
     assertEquals(help.code, 0);
-    assertStringIncludes(help.stdout, "openenv 0.1.0");
+    assertStringIncludes(help.stdout, "openenv 0.2.0");
     assertStringIncludes(help.stdout, "init");
 
     const commandHelp = await run("help", "get");
@@ -380,7 +380,7 @@ Deno.test("help and version are available without a project", async () => {
     assertStringIncludes(commandHelp.stdout, "--reveal");
 
     const version = await run("--version");
-    assertEquals(version.stdout.trim(), "openenv 0.1.0");
+    assertEquals(version.stdout.trim(), "openenv 0.2.0");
 
     const noProject = await run("list");
     assertEquals(noProject.code, 2);
