@@ -1,0 +1,42 @@
+name: Prepare release v0.2.0
+on:
+  push:
+    branches:
+      - release-v0.2.0
+permissions:
+  contents: write
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: release-v0.2.0
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.9.4
+      - name: Apply release changes
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('src/version.ts')
+          p.write_text(p.read_text().replace('0.1.0', '0.2.0'))
+          p = Path('deno.json')
+          p.write_text(p.read_text().replace('"version": "0.1.0"', '"version": "0.2.0"'))
+          p = Path('tests/cli_test.ts')
+          p.write_text(p.read_text().replace('openenv 0.1.0', 'openenv 0.2.0'))
+          p = Path('README.md')
+          p.write_text(p.read_text().replace('OPENENV_VERSION=0.1.0', 'OPENENV_VERSION=0.2.0'))
+          p = Path('src/mcp/server.ts')
+          s = p.read_text()
+          s = s.replace('import type { Project } from "../project.ts";', 'import type { Project } from "../project.ts";\nimport { VERSION } from "../version.ts";')
+          s = s.replace('serverInfo: { name: "openenv", version: "0.1.0" }', 'serverInfo: { name: "openenv", version: VERSION }')
+          p.write_text(s)
+          Path('.github/workflows/release-prep.yml').unlink()
+          PY
+          deno fmt README.md
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "Release v0.2.0 and fix README formatting"
+          git push origin HEAD:release-v0.2.0
