@@ -307,7 +307,14 @@ function importExclusions(config: Awaited<ReturnType<Project["config"]>>) {
   return { sources, targets };
 }
 
-export async function operate(root: string, dir: string, name?: string, rows?: string[][]) {
+export async function operate(
+  root: string,
+  dir: string,
+  name?: string,
+  rows?: string[][],
+  /** Key names the user explicitly approved overwriting; any other existing key is rejected. */
+  replaceKeys: string[] = [],
+) {
   const project = await Project.forInit({ root, interactive: false });
   let folder = root;
   if (dir) {
@@ -382,10 +389,20 @@ export async function operate(root: string, dir: string, name?: string, rows?: s
   }
   const vault = await project.vault();
   let output = doc;
+  const added = rows.map(([k]) => k);
+  const replaced: string[] = [];
   if (updating && existing) {
     output = await project.read(existing);
+    added.length = 0;
     for (const [k, v] of rows) {
-      if (output.keys().includes(k)) throw new Notice("A variable already exists. Use a new name.");
+      if (output.keys().includes(k)) {
+        if (!replaceKeys.includes(k)) {
+          throw new Notice(`${k} already exists. Use Replace to overwrite it.`);
+        }
+        replaced.push(k);
+      } else {
+        added.push(k);
+      }
       output.set(k, v);
     }
   }
@@ -399,7 +416,46 @@ export async function operate(root: string, dir: string, name?: string, rows?: s
   }
   if (updating) await replace(target, payload);
   else await Deno.writeTextFile(target, payload, { mode: 0o600, createNew: true });
-  return { filepath };
+  return { filepath, added: added.length, replaced: replaced.length };
+}
+
+/** Finds a registered encrypted file and checks its envelope path is a safe regular file. */
+async function registeredVault(root: string, rel: string) {
+  const project = await Project.forInit({ root, interactive: false });
+  if (!(await exists(project.configPath))) throw new Notice("No openenv.json found.");
+  const config = await project.config();
+  const filepath = normalizeEnvRelPath(rel);
+  const entry = config.envFiles.find((f) => f.filepath === filepath);
+  if (!entry || !entry.sensitive) {
+    throw new Notice(`${filepath} is not a registered encrypted file.`);
+  }
+  const targetRel = encryptedPathFor(entry);
+  if (await checkAncestors(root, targetRel) === "unsafe") {
+    throw new Notice(`The encrypted path for ${filepath} contains a link or invalid folder.`);
+  }
+  const target = project.encryptedPathFor(entry);
+  if (!isRegularFile(await lstatOrNull(target))) {
+    throw new Notice(`The encrypted copy for ${filepath} is missing.`);
+  }
+  return { project, entry, filepath, target };
+}
+
+/** Lists the variable NAMES in a registered encrypted file. Values are never returned. */
+export async function listKeys(root: string, rel: string) {
+  const { project, entry, filepath } = await registeredVault(root, rel);
+  return { filepath, keys: (await project.read(entry)).keys() };
+}
+
+/** Deletes one variable from a registered encrypted file and returns the remaining names. */
+export async function unsetKey(root: string, rel: string, key: string) {
+  const { project, entry, filepath, target } = await registeredVault(root, rel);
+  if (typeof key !== "string" || !/^[A-Za-z_]\w*$/.test(key)) {
+    throw new Notice("Use variable names like API_TOKEN.");
+  }
+  const doc = await project.read(entry);
+  if (!doc.delete(key)) throw new Notice(`${key} does not exist in ${filepath}.`);
+  await replace(target, await (await project.vault()).encrypt(doc.toString()));
+  return { filepath, keys: doc.keys() };
 }
 
 interface RemainingPlaintext {
@@ -816,12 +872,23 @@ export class GuiCommand extends Command {
       if (busy) return Response.json({ error: "Busy. Try again." }, { headers });
       busy = true;
       try {
-        const { dir, name, rows, imports, cleanup } = await req.json();
+        const { dir, name, rows, imports, cleanup, keys, unset, replace: replaceKeys } = await req
+          .json();
         const data = Array.isArray(cleanup)
           ? await cleanupEnvFiles(root, cleanup)
           : Array.isArray(imports)
           ? await importEnvFiles(root, imports)
-          : await operate(root, dir, name, rows);
+          : typeof keys === "string"
+          ? await listKeys(root, keys)
+          : unset && typeof unset === "object"
+          ? await unsetKey(root, unset.filepath, unset.key)
+          : await operate(
+            root,
+            dir,
+            name,
+            rows,
+            Array.isArray(replaceKeys) ? replaceKeys.filter((k) => typeof k === "string") : [],
+          );
         return Response.json(data, { headers });
       } catch (e) {
         return Response.json({

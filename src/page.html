@@ -157,6 +157,36 @@
   [hidden] {
     display: none !important;
   }
+  textarea {
+    font: 13px monospace;
+    width: 100%;
+    min-height: 90px;
+    margin-top: 5px;
+    padding: 10px;
+    border: 1px solid #bccdc5;
+    border-radius: 8px;
+  }
+  #keys {
+    margin-top: 22px;
+  }
+  .keyrow {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 0;
+    font-family: monospace;
+    font-size: 14px;
+  }
+  .keyrow span {
+    flex: 1;
+  }
+  .keyrow button {
+    padding: 4px 10px;
+    font-size: 13px;
+  }
+  .keyrow .del {
+    color: #9b1c1c;
+  }
   hr {
     border: 0;
     border-top: 1px solid #e2e9e4;
@@ -187,11 +217,14 @@
 <h2>Registered files</h2><div id=files></div></aside>
     <form autocomplete=off>
       <fieldset disabled>
-<h1>Add secrets</h1><p>Only new keys are added. Existing values stay private.</p>
+<h1>Add secrets</h1><p>Existing values stay private and are never shown. To change one, use <b>Replace</b> next to its name.</p>
 <label>Folder (relative to project root)<input id=dirInput placeholder="Project root" spellcheck=false></label>
 <button type=button id=rootDir>Use project root</button>
 <label>Environment file<input id=file required value=".env" spellcheck=false list=envnames></label>
 <datalist id=envnames></datalist>
+<div id=keys hidden><h2>Keys in this file</h2><div id=keylist></div></div>
+<label>Paste a whole .env<textarea id=paste spellcheck=false autocomplete=off placeholder="API_URL=https://example.com&#10;API_TOKEN=..."></textarea></label>
+<button type=button id=fill>Fill fields from paste</button>
 <div id=rows></div><button type=button id=add>＋ Add variable</button>
 <code id=target></code><p id=setup></p><button id=save>Encrypt and save</button>
       </fieldset>
@@ -211,6 +244,106 @@
   function preview() {
     $("target").textContent = "Encrypted file → " + (dir ? dir + "/" : "") + $("file").value + ".enc";
   }
+  /* parse:start */
+  function parseDotenvText(text) {
+    const out = [], lines = text.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n").split("\n");
+    for (let i = 0; i < lines.length; i++) {
+      const m = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/.exec(lines[i]);
+      if (!m) continue;
+      const key = m[1];
+      let rest = m[2], value;
+      const q = rest[0];
+      if (q === '"' || q === "'") {
+        let body = rest.slice(1), close = -1;
+        const find = (t) => {
+          for (let k = 0; k < t.length; k++) {
+            if (q === '"' && t[k] === "\\") k++;
+            else if (t[k] === q) return k;
+          }
+          return -1;
+        };
+        close = find(body);
+        while (close < 0 && i + 1 < lines.length) {
+          body += "\n" + lines[++i];
+          close = find(body);
+        }
+        if (close < 0) continue;
+        value = body.slice(0, close);
+        if (q === '"') {
+          value = value.replace(
+            /\\(n|r|t|"|\\)/g,
+            (_, c) => ({ n: "\n", r: "\r", t: "\t", '"': '"', "\\": "\\" })[c],
+          );
+        }
+      } else {
+        value = rest.replace(/\s+#.*$/, "").trim();
+      }
+      out.push([key, value]);
+    }
+    return out;
+  }
+  /* parse:end */
+  let existingKeys = [], currentFile = "";
+  function fileRel() {
+    const name = $("file").value.trim();
+    return (dir ? dir + "/" : "") + name;
+  }
+  function fillRows(pairs) {
+    const blanks = Array.from($("rows").children).filter((r) =>
+      Array.from(r.querySelectorAll("input")).every((i) => !i.value)
+    );
+    for (const r of blanks) r.remove();
+    for (const [k, v] of pairs) {
+      const inputs = row(), r = inputs.closest(".row"), all = r.querySelectorAll("input");
+      all[0].value = k;
+      all[1].value = v;
+    }
+    if (!$("rows").children.length) row();
+  }
+  function renderKeys() {
+    $("keylist").replaceChildren();
+    $("keys").hidden = existingKeys.length === 0;
+    for (const k of existingKeys) {
+      const line = document.createElement("div");
+      line.className = "keyrow";
+      const name = document.createElement("span");
+      name.textContent = k;
+      const rep = document.createElement("button");
+      rep.type = "button";
+      rep.textContent = "Replace";
+      rep.onclick = () => {
+        fillRows([[k, ""]]);
+        const last = $("rows").lastElementChild.querySelectorAll("input")[1];
+        last.focus();
+      };
+      const del = document.createElement("button");
+      del.type = "button";
+      del.className = "del";
+      del.textContent = "Delete";
+      del.onclick = async () => {
+        if (!confirm("Delete " + k + " from " + currentFile + "?")) return;
+        const data = await request({ unset: { filepath: currentFile, key: k } }, true);
+        if (!data) return;
+        existingKeys = data.keys;
+        renderKeys();
+        $("msg").textContent = "Deleted " + k + " from " + currentFile + ".";
+      };
+      line.append(name, rep, del);
+      $("keylist").append(line);
+    }
+  }
+  async function loadKeys() {
+    const target = fileRel();
+    if (!target || !/^\.env/.test(target.split("/").pop())) return;
+    const known = Array.from($("files").querySelectorAll("button"), (b) => b.textContent);
+    existingKeys = [];
+    currentFile = target;
+    if (known.includes(target)) {
+      const data = await request({ keys: target }, true);
+      if (data && currentFile === target) existingKeys = data.keys;
+    }
+    renderKeys();
+  }
   function row() {
     const r = document.createElement("div");
     r.className = "row";
@@ -220,6 +353,13 @@
       r.remove();
       if (!$("rows").children.length) row();
     };
+    r.querySelector("input").addEventListener("paste", (e) => {
+      const text = e.clipboardData.getData("text");
+      const pairs = parseDotenvText(text);
+      if (!pairs.length || !/=/.test(text)) return;
+      e.preventDefault();
+      fillRows(pairs);
+    });
     $("rows").append(r);
     return r.querySelector("input");
   }
@@ -229,10 +369,25 @@
     dir = cleanDir(dirInput.value);
     preview();
   };
+  dirInput.onchange = loadKeys;
+  $("file").onchange = loadKeys;
+  $("fill").onclick = () => {
+    const pairs = parseDotenvText($("paste").value);
+    if (!pairs.length) {
+      $("msg").textContent = "No KEY=value lines found in the pasted text.";
+      return;
+    }
+    fillRows(pairs);
+    $("paste").value = "";
+    dirty = true;
+    $("msg").textContent = "Added " + pairs.length + " variable" + (pairs.length === 1 ? "" : "s") +
+      " below. Review, then Encrypt and save.";
+  };
   $("rootDir").onclick = () => {
     dir = "";
     dirInput.value = "";
     preview();
+    loadKeys();
   };
   form.oninput = () => {
     dirty = true;
@@ -323,6 +478,7 @@
         dirInput.value = dir;
         $("file").value = n;
         preview();
+        loadKeys();
       });
     }
     if (!data.files.length) $("files").textContent = "No files yet";
@@ -376,14 +532,24 @@
       $("rows").children,
       (r) => Array.from(r.querySelectorAll("input"), (i) => i.value),
     );
-    const data = await request({ dir: cleanDir(dirInput.value), name: $("file").value, rows });
+    const replace = rows.map((r) => r[0]).filter((k) => existingKeys.includes(k));
+    if (replace.length && !confirm("Replace the existing value of " + replace.join(", ") + "?")) {
+      return;
+    }
+    const data = await request({
+      dir: cleanDir(dirInput.value),
+      name: $("file").value,
+      rows,
+      replace,
+    });
     if (!data) return;
     dirty = false;
     $("rows").replaceChildren();
     row();
     await browse();
-    $("msg").textContent = "Saved " + data.filepath +
-      ".enc\nAgents can use openenv exec with this file from the project root.";
+    await loadKeys();
+    $("msg").textContent = "Saved " + data.filepath + ".enc: " + data.added + " added, " +
+      data.replaced + " replaced.\nAgents can use openenv exec with this file from the project root.";
   };
   browse();
   </script>
