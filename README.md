@@ -49,8 +49,15 @@ encrypted with that passphrase require it even if you have the key backup.
 For example, after saving in the api folder, have your agent run `openenv exec api/.env -- npm test`
 from the root. The GUI never returns saved values to the page. The child process can read them.
 Existing projects need a project-level key filename and noninteractive credentials (set
-OPENENV_PASSPHRASE before starting if required). Use the CLI for plaintext migration, custom
-encrypted paths, multiline values and replacing keys.
+OPENENV_PASSPHRASE before starting if required). Use the CLI for plaintext migration and custom
+encrypted paths.
+
+Selecting a registered file in the sidebar lists its key **names** (never values). Each name has
+**Replace** (prefills the key so you can type a new value) and **Delete**. Saving a key that already
+exists asks for confirmation first, and the result reports how many keys were added and replaced. You
+can also paste a whole `.env` into **Paste a whole .env** and choose **Fill fields from paste**, or paste
+a `KEY=value` line into any Key box, to fill the fields. Parsing happens in the browser, handles
+comments, `export`, quotes and multiline quoted values, and the text is cleared once parsed.
 
 ## Why
 

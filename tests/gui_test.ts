@@ -3,8 +3,10 @@ import {
   cleanupEnvFiles,
   guiTestHooks,
   importEnvFiles,
+  listKeys,
   operate,
   snapshotToken,
+  unsetKey,
 } from "../src/commands/gui.ts";
 import { Project } from "../src/project.ts";
 import { Vault } from "../src/vault.ts";
@@ -526,4 +528,77 @@ Deno.test("GUI protects the key even after a wildcard gitignore negation", async
   } finally {
     await Deno.remove(root, { recursive: true });
   }
+});
+
+Deno.test("GUI replaces only approved existing keys and reports counts", async () => {
+  const root = await Deno.makeTempDir();
+  try {
+    await operate(root, "", ".env", [["A", "one"], ["B", "two"]]);
+    await assertRejects(() => operate(root, "", ".env", [["A", "new"]]), Error, "already exists");
+    await assertRejects(() => operate(root, "", ".env", [["A", "new"]], ["B"]));
+    const result = await operate(root, "", ".env", [["A", "new"], ["C", "three"]], ["A"]);
+    assertEquals([result.added, result.replaced], [1, 1]);
+    const project = await Project.discover({ root });
+    const doc = await project.read(await project.file(".env"));
+    assertEquals(doc.toRecord(), { A: "new", B: "two", C: "three" });
+    assert(!JSON.stringify(result).includes("new"));
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
+});
+
+Deno.test("GUI lists key names only and deletes one key", async () => {
+  const root = await Deno.makeTempDir();
+  try {
+    await operate(root, "", ".env", [["A", "secret-a"], ["B", "secret-b"]]);
+    const listed = await listKeys(root, ".env");
+    assertEquals(listed.keys, ["A", "B"]);
+    assert(!JSON.stringify(listed).includes("secret"));
+    const after = await unsetKey(root, ".env", "A");
+    assertEquals(after.keys, ["B"]);
+    const project = await Project.discover({ root });
+    assertEquals((await project.read(await project.file(".env"))).toRecord(), { B: "secret-b" });
+    await assertRejects(() => unsetKey(root, ".env", "A"), Error, "does not exist");
+    await assertRejects(() => unsetKey(root, ".env", "bad-name"));
+    await assertRejects(() => listKeys(root, ".env.other"));
+    await assertRejects(() => listKeys(root, "../.env"));
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
+});
+
+Deno.test("GUI page parses pasted .env text", async () => {
+  const html = await Deno.readTextFile(new URL("../src/page.html", import.meta.url));
+  const start = html.indexOf("/* parse:start */");
+  const end = html.indexOf("/* parse:end */");
+  assert(start > 0 && end > start);
+  const parse = new Function(html.slice(start, end) + "\nreturn parseDotenvText;")() as (
+    text: string,
+  ) => string[][];
+  const text = [
+    "# comment",
+    "",
+    "PLAIN=value",
+    "export EXPORTED = spaced",
+    "INLINE=abc # trailing comment",
+    'DOUBLE="a b # not a comment"',
+    "SINGLE='raw \\n text'",
+    'ESC="line1\\nline2"',
+    'MULTI="first',
+    'second"',
+    "not a pair",
+    "EMPTY=",
+    "9BAD=x",
+  ].join("\r\n");
+  assertEquals(parse(text), [
+    ["PLAIN", "value"],
+    ["EXPORTED", "spaced"],
+    ["INLINE", "abc"],
+    ["DOUBLE", "a b # not a comment"],
+    ["SINGLE", "raw \\n text"],
+    ["ESC", "line1\nline2"],
+    ["MULTI", "first\nsecond"],
+    ["EMPTY", ""],
+  ]);
+  assertEquals(parse("API_TOKEN=abc123"), [["API_TOKEN", "abc123"]]);
 });
