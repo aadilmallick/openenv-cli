@@ -1,3 +1,4 @@
+import { basename, sep } from "node:path";
 import { Command, type CommandContext, type CommandOutput } from "../command.ts";
 import { IOError, UsageError } from "../errors.ts";
 import { VERSION } from "../version.ts";
@@ -21,14 +22,15 @@ export class UpgradeCommand extends Command {
     const requested = ctx.args.positionalAt(0);
     const requestedVersion = requested === undefined ? undefined : normalizeVersion(requested);
     const executable = Deno.execPath();
-    const executableName = executable.split(/[\\\\/]/).pop() ?? "";
+    const executableName = basename(executable);
     if (executableName === "deno" || executableName === "deno.exe") {
       throw new UsageError(
         "openenv is running from source, so it cannot replace itself.",
         "Install the compiled binary first (see the README), or run `deno task compile`.",
       );
     }
-    if (/(^|[\\\\/])(Cellar|homebrew|linuxbrew)([\\\\/]|$)/.test(executable)) {
+    const parts = executable.split(sep);
+    if (parts.includes("Cellar") || parts.includes("homebrew") || parts.includes("linuxbrew")) {
       throw new UsageError(
         "openenv was installed with Homebrew.",
         "Run `brew upgrade openenv` instead.",
@@ -123,7 +125,7 @@ export function releaseAssetName(): string {
 
 function normalizeVersion(raw: string): string {
   const version = raw.startsWith("v") ? raw.slice(1) : raw;
-  if (!/^\\d+\\.\\d+\\.\\d+$/.test(version)) {
+  if (!/^\d+\.\d+\.\d+$/.test(version)) {
     throw new UsageError(
       `Invalid version "${raw}".`,
       "Use a release version such as 0.3.0, or omit it to get the latest release.",
@@ -172,8 +174,8 @@ async function fetchOrThrow(
 }
 
 export function findChecksum(checksums: string, asset: string): string | undefined {
-  for (const line of checksums.split(/\\r?\\n/)) {
-    const fields = line.trim().split(/\\s+/);
+  for (const line of checksums.split(/\r?\n/)) {
+    const fields = line.trim().split(/\s+/);
     if (fields.length >= 2 && fields[1] === asset) return fields[0].toLowerCase();
   }
   return undefined;
