@@ -14,6 +14,7 @@ import { RemoveCommand } from "./remove.ts";
 import { SetCommand } from "./set.ts";
 import { SourceCommand } from "./source.ts";
 import { UnsetCommand } from "./unset.ts";
+import { UpgradeCommand } from "./upgrade.ts";
 
 export const commands: Command[] = [
   new InitCommand(),
@@ -31,6 +32,7 @@ export const commands: Command[] = [
   new EncryptCommand(),
   new MaterializeCommand(),
   new McpCommand(),
+  new UpgradeCommand(),
 ];
 
 export function findCommand(name: string): Command | undefined {
