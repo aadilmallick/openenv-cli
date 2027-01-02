@@ -99,8 +99,9 @@ deno task compile        # writes dist/openenv
 ./dist/openenv --version
 ```
 
-Pin a version with `OPENENV_VERSION=0.2.0 sh install.sh`, or change the target directory with
-`INSTALL_DIR=~/.local/bin`.
+Update an installed binary with `openenv upgrade`, or pin a version with
+`OPENENV_VERSION=0.3.0 sh install.sh`. Change the target directory with `INSTALL_DIR=~/.local/bin`.
+With Homebrew, use `brew upgrade openenv` instead of `openenv upgrade`.
 
 ## Quick start
 
@@ -134,6 +135,7 @@ control; it is the local decryption key.
 | `encrypt <file>`           | Turn an existing plaintext env file into an encrypted one               |
 | `materialize <file>`       | Write a plaintext copy for tools that need one (`--reveal` for secrets) |
 | `mcp`                      | Serve the same operations over MCP on stdin/stdout                      |
+| `upgrade [version]`        | Replace the openenv binary with the latest release (verifies SHA-256)   |
 
 Run `openenv help <command>` for options and examples.
 

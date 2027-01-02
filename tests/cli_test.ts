@@ -372,7 +372,7 @@ Deno.test("help and version are available without a project", async () => {
     const run = makeRunner(dir);
     const help = await run("help");
     assertEquals(help.code, 0);
-    assertStringIncludes(help.stdout, "openenv 0.2.0");
+    assertStringIncludes(help.stdout, "openenv 0.3.0");
     assertStringIncludes(help.stdout, "init");
 
     const commandHelp = await run("help", "get");
@@ -380,11 +380,32 @@ Deno.test("help and version are available without a project", async () => {
     assertStringIncludes(commandHelp.stdout, "--reveal");
 
     const version = await run("--version");
-    assertEquals(version.stdout.trim(), "openenv 0.2.0");
+    assertEquals(version.stdout.trim(), "openenv 0.3.0");
 
     const noProject = await run("list");
     assertEquals(noProject.code, 2);
     assertStringIncludes(noProject.stderr, "No openenv.json");
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+});
+
+Deno.test("upgrade validates the version and refuses to replace a source checkout", async () => {
+  const dir = await Deno.makeTempDir({ prefix: "openenv-upgrade-" });
+  try {
+    const { makeRunner } = await import("./helpers.ts");
+    const run = makeRunner(dir);
+    const commandHelp = await run("help", "upgrade");
+    assertEquals(commandHelp.code, 0);
+    assertStringIncludes(commandHelp.stdout, "openenv upgrade");
+
+    const bad = await run("upgrade", "not-a-version");
+    assertEquals(bad.code, 1);
+    assertStringIncludes(bad.stderr, 'Invalid version "not-a-version"');
+
+    const source = await run("upgrade", "9.9.9");
+    assertEquals(source.code, 1);
+    assertStringIncludes(source.stderr, "running from source");
   } finally {
     await Deno.remove(dir, { recursive: true });
   }
