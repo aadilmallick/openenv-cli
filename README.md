@@ -54,10 +54,10 @@ encrypted paths.
 
 Selecting a registered file in the sidebar lists its key **names** (never values). Each name has
 **Replace** (prefills the key so you can type a new value) and **Delete**. Saving a key that already
-exists asks for confirmation first, and the result reports how many keys were added and replaced. You
-can also paste a whole `.env` into **Paste a whole .env** and choose **Fill fields from paste**, or paste
-a `KEY=value` line into any Key box, to fill the fields. Parsing happens in the browser, handles
-comments, `export`, quotes and multiline quoted values, and the text is cleared once parsed.
+exists asks for confirmation first, and the result reports how many keys were added and replaced.
+You can also paste a whole `.env` into **Paste a whole .env** and choose **Fill fields from paste**,
+or paste a `KEY=value` line into any Key box, to fill the fields. Parsing happens in the browser,
+handles comments, `export`, quotes and multiline quoted values, and the text is cleared once parsed.
 
 ## Why
 
